@@ -1,6 +1,6 @@
 # DataForge Studio
-(https://dataforge-studio-vr0x.onrender.com/)
-**DataForge Studio** is a local-first automated data analysis and reporting application. Users upload a structured dataset, inspect its quality and columns, choose automatic or custom analysis, and generate an evidence-backed report with charts, tables, findings and exports.
+
+**DataForge Studio** (https://dataforge-studio-vr0x.onrender.com/) is a local-first automated data analysis and reporting application. Users upload a structured dataset, inspect its quality and columns, choose automatic or custom analysis, and generate an evidence-backed report with charts, tables, findings and exports.
 
 This release implements the revised reporting-focused product scope. It does **not** contain AutoML, predictive model training, model registries, model inference, synthetic data generation, specialised AI workspaces or model operations.
 
