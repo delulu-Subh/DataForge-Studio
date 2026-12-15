@@ -1,3 +1,4 @@
+
 """Runtime configuration for DataForge Studio."""
 from __future__ import annotations
 
@@ -27,16 +28,17 @@ class Config:
 
     APP_NAME = "DataForge Studio"
     BASE_DIR = Path(__file__).resolve().parent.parent
-    # Keep all mutable uploads, SQLite state, generated reports and logs under
-    # one configurable root so hosted deployments can mount persistent storage.
+
     INSTANCE_DIR = Path(
         os.environ.get("DATAFORGE_INSTANCE_DIR", str(BASE_DIR / "instance"))
     ).expanduser()
-    ENVIRONMENT = os.environ.get("DATAFORGE_ENV", "development").strip().lower()
 
-    # A missing secret is replaced only for local development/testing. Production
-    # validation in create_app() rejects missing, short, or placeholder secrets.
+    ENVIRONMENT = os.environ.get(
+        "DATAFORGE_ENV", "development"
+    ).strip().lower()
+
     SECRET_KEY = os.environ.get("DATAFORGE_SECRET_KEY")
+
     DATABASE_PATH = os.environ.get(
         "DATAFORGE_DATABASE",
         str(INSTANCE_DIR / "database" / "dataforge.sqlite3"),
@@ -55,17 +57,18 @@ class Config:
     LOG_MAX_BYTES = 10 * 1024 * 1024
     LOG_BACKUP_COUNT = 10
 
-    # Compatibility storage locations retained for operational tooling and
-    # migration from earlier releases. The reporting-only UI does not expose
-    # model-training or deployment workspaces.
+    # Compatibility storage locations.
     MODEL_REGISTRY_FOLDER = str(INSTANCE_DIR / "model_registry")
     BATCH_INFERENCE_FOLDER = str(INSTANCE_DIR / "batch_inference")
     ADVANCED_WORKSPACE_FOLDER = str(INSTANCE_DIR / "advanced_workspaces")
 
-    MAX_CONTENT_LENGTH = _env_int("DATAFORGE_MAX_UPLOAD_BYTES", 250 * 1024 * 1024)
+    MAX_CONTENT_LENGTH = _env_int(
+        "DATAFORGE_MAX_UPLOAD_BYTES", 250 * 1024 * 1024
+    )
     MAX_ROWS = _env_int("DATAFORGE_MAX_ROWS", 250_000)
     PREVIEW_ROWS = 50
     MAX_CHART_POINTS = 1500
+
     JOB_WORKERS = _env_int("DATAFORGE_JOB_WORKERS", 2)
     MAX_ACTIVE_JOBS = _env_int("DATAFORGE_MAX_ACTIVE_JOBS", 4)
 
@@ -73,14 +76,29 @@ class Config:
     PORT = _env_int("DATAFORGE_PORT", 5000)
     DEBUG = _env_bool("DATAFORGE_DEBUG", False)
 
-    ACCESS_MODE = os.environ.get("DATAFORGE_ACCESS_MODE", "local").strip().lower()
-    ACCESS_USERNAME = os.environ.get("DATAFORGE_ACCESS_USERNAME", "dataforge")
+    # Supported access modes:
+    # local  - loopback clients only
+    # basic  - HTTPS Basic Authentication
+    # public - anonymous access; application security controls remain enabled
+    ACCESS_MODE = os.environ.get(
+        "DATAFORGE_ACCESS_MODE", "local"
+    ).strip().lower()
+
+    ACCESS_USERNAME = os.environ.get(
+        "DATAFORGE_ACCESS_USERNAME", "dataforge"
+    )
     ACCESS_PASSWORD = os.environ.get("DATAFORGE_ACCESS_PASSWORD")
-    TRUSTED_PROXY_COUNT = _env_int("DATAFORGE_TRUSTED_PROXY_COUNT", 0)
+
+    TRUSTED_PROXY_COUNT = _env_int(
+        "DATAFORGE_TRUSTED_PROXY_COUNT", 0
+    )
     USE_PROXY_FIX = _env_bool("DATAFORGE_USE_PROXY_FIX", True)
+
     CSRF_ENABLED = _env_bool("DATAFORGE_CSRF_ENABLED", True)
 
-    SESSION_COOKIE_SECURE = _env_bool("DATAFORGE_COOKIE_SECURE", False)
+    SESSION_COOKIE_SECURE = _env_bool(
+        "DATAFORGE_COOKIE_SECURE", False
+    )
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
     REMEMBER_COOKIE_HTTPONLY = True
