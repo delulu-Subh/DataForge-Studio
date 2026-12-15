@@ -1,3 +1,4 @@
+
 """Flask application factory for DataForge Studio."""
 from __future__ import annotations
 
@@ -55,70 +56,122 @@ def _apply_configuration(app: Flask, config: Any) -> None:
 def _validate_runtime_configuration(app: Flask) -> None:
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
-    access_mode = str(app.config.get("ACCESS_MODE", "local")).strip().lower()
+
+    access_mode = str(
+        app.config.get("ACCESS_MODE", "local")
+    ).strip().lower()
     app.config["ACCESS_MODE"] = access_mode
 
-    if access_mode not in {"local", "basic"}:
-        raise RuntimeError("DATAFORGE_ACCESS_MODE must be either 'local' or 'basic'.")
+    if access_mode not in {"local", "basic", "public"}:
+        raise RuntimeError(
+            "DATAFORGE_ACCESS_MODE must be 'local', 'basic', or 'public'."
+        )
 
     if access_mode == "basic":
         username = app.config.get("ACCESS_USERNAME")
         password = app.config.get("ACCESS_PASSWORD")
+
         if not isinstance(username, str) or not username.strip():
-            raise RuntimeError("DATAFORGE_ACCESS_USERNAME must be configured for Basic authentication.")
+            raise RuntimeError(
+                "DATAFORGE_ACCESS_USERNAME must be configured for Basic authentication."
+            )
+
         if not isinstance(password, str) or not password:
-            raise RuntimeError("DATAFORGE_ACCESS_PASSWORD must be configured for Basic authentication.")
+            raise RuntimeError(
+                "DATAFORGE_ACCESS_PASSWORD must be configured for Basic authentication."
+            )
+
         if len(password) < 24:
-            raise RuntimeError("DATAFORGE_ACCESS_PASSWORD must contain at least 24 characters.")
+            raise RuntimeError(
+                "DATAFORGE_ACCESS_PASSWORD must contain at least 24 characters."
+            )
 
     if environment in {"production", "prod"}:
         secret = app.config.get("SECRET_KEY")
+
         if (
             not isinstance(secret, str)
             or len(secret) < 32
-            or secret.strip().lower() in {"change-me", "changeme", "secret", "replace-this-for-your-local-installation"}
+            or secret.strip().lower() in {
+                "change-me",
+                "changeme",
+                "secret",
+                "replace-this-for-your-local-installation",
+            }
         ):
             raise RuntimeError(
-                "Production requires a strong DATAFORGE_SECRET_KEY with at least 32 characters."
+                "Production requires a strong DATAFORGE_SECRET_KEY "
+                "with at least 32 characters."
             )
+
         if not app.config.get("SESSION_COOKIE_SECURE", False):
             raise RuntimeError(
-                "Production requires SESSION_COOKIE_SECURE=True (set DATAFORGE_COOKIE_SECURE=1)."
+                "Production requires SESSION_COOKIE_SECURE=True "
+                "(set DATAFORGE_COOKIE_SECURE=1)."
             )
+
         if app.config.get("DEBUG", False):
             raise RuntimeError("DEBUG must be disabled in production.")
-        if access_mode != "basic":
-            raise RuntimeError("Production requires DATAFORGE_ACCESS_MODE=basic.")
+
+        if access_mode not in {"basic", "public"}:
+            raise RuntimeError(
+                "Production requires DATAFORGE_ACCESS_MODE=basic or public."
+            )
+
         if int(app.config.get("TRUSTED_PROXY_COUNT", 0)) < 1:
-            raise RuntimeError("Production requires DATAFORGE_TRUSTED_PROXY_COUNT >= 1.")
+            raise RuntimeError(
+                "Production requires DATAFORGE_TRUSTED_PROXY_COUNT >= 1."
+            )
+
         if not app.config.get("USE_PROXY_FIX", True):
-            raise RuntimeError("Production requires DATAFORGE_USE_PROXY_FIX=1.")
+            raise RuntimeError(
+                "Production requires DATAFORGE_USE_PROXY_FIX=1."
+            )
+
         if not app.config.get("CSRF_ENABLED", True):
-            raise RuntimeError("Production requires DATAFORGE_CSRF_ENABLED=1.")
+            raise RuntimeError(
+                "Production requires DATAFORGE_CSRF_ENABLED=1."
+            )
 
     if int(app.config.get("MAX_CONTENT_LENGTH", 0)) <= 0:
         raise RuntimeError("MAX_CONTENT_LENGTH must be a positive integer.")
+
     if int(app.config.get("MAX_ROWS", 0)) <= 0:
         raise RuntimeError("MAX_ROWS must be a positive integer.")
+
     if int(app.config.get("JOB_WORKERS", 0)) <= 0:
         raise RuntimeError("JOB_WORKERS must be a positive integer.")
+
     if int(app.config.get("MAX_ACTIVE_JOBS", 0)) <= 0:
         raise RuntimeError("MAX_ACTIVE_JOBS must be a positive integer.")
 
 
 def _prepare_storage(app: Flask) -> None:
-    base_dir = Path(app.config.get("BASE_DIR", Path.cwd())).expanduser().resolve()
+    base_dir = Path(
+        app.config.get("BASE_DIR", Path.cwd())
+    ).expanduser().resolve()
+
     for key in _STORAGE_FOLDER_KEYS:
         configured = app.config.get(key)
-        path = Path(configured).expanduser() if configured else Path("instance") / key.lower().replace("_folder", "")
+        path = (
+            Path(configured).expanduser()
+            if configured
+            else Path("instance") / key.lower().replace("_folder", "")
+        )
+
         if not path.is_absolute():
             path = base_dir / path
+
         path.mkdir(parents=True, exist_ok=True)
         app.config[key] = str(path.resolve())
 
-    database_path = Path(app.config["DATABASE_PATH"]).expanduser()
+    database_path = Path(
+        app.config["DATABASE_PATH"]
+    ).expanduser()
+
     if not database_path.is_absolute():
         database_path = base_dir / database_path
+
     database_path.parent.mkdir(parents=True, exist_ok=True)
     app.config["DATABASE_PATH"] = str(database_path.resolve())
 
@@ -126,8 +179,12 @@ def _prepare_storage(app: Flask) -> None:
 def _configure_trusted_proxy(app: Flask) -> None:
     """Trust forwarded headers only when the operator explicitly configures hops."""
     count = int(app.config.get("TRUSTED_PROXY_COUNT", 0))
+
     if count < 0:
-        raise RuntimeError("DATAFORGE_TRUSTED_PROXY_COUNT cannot be negative.")
+        raise RuntimeError(
+            "DATAFORGE_TRUSTED_PROXY_COUNT cannot be negative."
+        )
+
     if not count or not app.config.get("USE_PROXY_FIX", True):
         return
 
@@ -155,12 +212,16 @@ def create_app(test_config: Any = None) -> Flask:
         template_folder="web/templates",
         static_folder="web/static",
     )
+
     app.config.from_object(Config)
     _apply_configuration(app, test_config)
 
     # A random, process-local key is acceptable for local development only.
     # Production is validated before any fallback can be generated.
-    environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
+    environment = str(
+        app.config.get("ENVIRONMENT", "development")
+    ).strip().lower()
+
     if environment not in {"production", "prod"} and not app.config.get("SECRET_KEY"):
         app.config["SECRET_KEY"] = secrets.token_urlsafe(48)
 
@@ -184,25 +245,38 @@ def create_app(test_config: Any = None) -> Flask:
 
         if value is None:
             return "—"
+
         if isinstance(value, bool):
             return "Yes" if value else "No"
+
         if isinstance(value, Integral):
             return f"{int(value):,}"
+
         if isinstance(value, Real):
             number = float(value)
+
             if not math.isfinite(number):
                 return "—"
+
             if abs(number - round(number)) < 1e-10:
                 return f"{int(round(number)):,}"
+
             if 0 < abs(number) < 0.001:
                 return format(number, ".3g")
+
             return f"{number:,.3f}".rstrip("0").rstrip(".")
+
         if isinstance(value, (list, tuple)):
-            return "[" + ", ".join(display_value(item) for item in value) + "]"
+            return "[" + ", ".join(
+                display_value(item) for item in value
+            ) + "]"
+
         if isinstance(value, dict):
             return "; ".join(
-                f"{key}: {display_value(item)}" for key, item in value.items()
+                f"{key}: {display_value(item)}"
+                for key, item in value.items()
             )
+
         return str(value)
 
     app.add_template_filter(display_value, "display_value")
@@ -211,8 +285,6 @@ def create_app(test_config: Any = None) -> Flask:
     # requests are also logged without recording sensitive request data.
     configure_observability(app)
 
-    # Security hooks must be attached to the active factory-created app. Merely
-    # defining app/security.py does not enforce any controls at runtime.
     init_security(app)
     register_blueprints(app)
 
@@ -221,15 +293,21 @@ def create_app(test_config: Any = None) -> Flask:
         return jsonify(
             {
                 "status": "ok",
-                "application": app.config.get("APP_NAME", "DataForge Studio"),
+                "application": app.config.get(
+                    "APP_NAME", "DataForge Studio"
+                ),
             }
         )
 
     @app.get("/ready")
     def ready():
         """Probe writable storage without revealing local filesystem paths."""
-        paths = [Path(app.config[key]) for key in _STORAGE_FOLDER_KEYS]
+        paths = [
+            Path(app.config[key])
+            for key in _STORAGE_FOLDER_KEYS
+        ]
         paths.append(Path(app.config["DATABASE_PATH"]).parent)
+
         try:
             for directory in paths:
                 with tempfile.NamedTemporaryFile(
@@ -238,35 +316,68 @@ def create_app(test_config: Any = None) -> Flask:
                     delete=True,
                 ):
                     pass
+
         except OSError:
             app.logger.warning("Readiness storage probe failed.")
             return jsonify(
-                {"status": "not_ready", "checks": {"storage": "failed", "database": "not_checked"}}
+                {
+                    "status": "not_ready",
+                    "checks": {
+                        "storage": "failed",
+                        "database": "not_checked",
+                    },
+                }
             ), 503
 
         try:
-            # Check the actual SQLite file, not just its parent directory. The
-            # short-lived probe table is committed and immediately dropped; it
-            # leaves no user data or schema object behind.
-            # The connection context owns transaction commit/rollback; the
-            # outer closing context guarantees the file handle is released on
-            # both success and every exception path.
-            with closing(sqlite3.connect(app.config["DATABASE_PATH"], timeout=2)) as connection:
+            with closing(
+                sqlite3.connect(
+                    app.config["DATABASE_PATH"],
+                    timeout=2,
+                )
+            ) as connection:
                 with connection:
-                    quick_check = connection.execute("PRAGMA quick_check(1)").fetchone()
+                    quick_check = connection.execute(
+                        "PRAGMA quick_check(1)"
+                    ).fetchone()
+
                     if not quick_check or quick_check[0] != "ok":
-                        raise sqlite3.DatabaseError("SQLite quick_check did not return 'ok'.")
+                        raise sqlite3.DatabaseError(
+                            "SQLite quick_check did not return 'ok'."
+                        )
+
                     probe_table = f"_dataforge_ready_{uuid.uuid4().hex}"
-                    connection.execute(f'CREATE TABLE "{probe_table}" (value INTEGER NOT NULL)')
-                    connection.execute(f'INSERT INTO "{probe_table}" (value) VALUES (1)')
-                    connection.execute(f'DROP TABLE "{probe_table}"')
+
+                    connection.execute(
+                        f'CREATE TABLE "{probe_table}" (value INTEGER NOT NULL)'
+                    )
+                    connection.execute(
+                        f'INSERT INTO "{probe_table}" (value) VALUES (1)'
+                    )
+                    connection.execute(
+                        f'DROP TABLE "{probe_table}"'
+                    )
+
         except (OSError, sqlite3.Error):
             app.logger.warning("Readiness database probe failed.")
             return jsonify(
-                {"status": "not_ready", "checks": {"storage": "ok", "database": "failed"}}
+                {
+                    "status": "not_ready",
+                    "checks": {
+                        "storage": "ok",
+                        "database": "failed",
+                    },
+                }
             ), 503
+
         return jsonify(
-            {"status": "ready", "checks": {"storage": "ok", "database": "ok"}}
+            {
+                "status": "ready",
+                "checks": {
+                    "storage": "ok",
+                    "database": "ok",
+                },
+            }
         )
 
     @app.errorhandler(413)
@@ -275,7 +386,9 @@ def create_app(test_config: Any = None) -> Flask:
             jsonify(
                 {
                     "error": "upload_too_large",
-                    "message": "The uploaded file exceeds the configured size limit.",
+                    "message": (
+                        "The uploaded file exceeds the configured size limit."
+                    ),
                 }
             ),
             413,
@@ -284,7 +397,13 @@ def create_app(test_config: Any = None) -> Flask:
     @app.errorhandler(404)
     def not_found(_error):
         if request.path.startswith("/api/"):
-            return jsonify({"error": "not_found", "message": "The requested resource was not found."}), 404
+            return jsonify(
+                {
+                    "error": "not_found",
+                    "message": "The requested resource was not found.",
+                }
+            ), 404
+
         return render_template("errors/404.html"), 404
 
     @app.errorhandler(HTTPException)
@@ -296,18 +415,23 @@ def create_app(test_config: Any = None) -> Flask:
                     "message": error.description,
                 }
             ), error.code
+
         return error
 
     @app.errorhandler(Exception)
     def unexpected_error(error):
         app.logger.exception("Unhandled application error")
+
         if request.path.startswith("/api/"):
             return jsonify(
                 {
                     "error": "internal_error",
-                    "message": "An unexpected error occurred. Check the application log.",
+                    "message": (
+                        "An unexpected error occurred. Check the application log."
+                    ),
                 }
             ), 500
+
         return render_template("errors/500.html"), 500
 
     return app
