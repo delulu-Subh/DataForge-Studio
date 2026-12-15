@@ -1,0 +1,2 @@
+# Production runtime: includes the local-first core and the Waitress WSGI server.
+-r requirements.txt

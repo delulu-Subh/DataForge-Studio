@@ -1,0 +1,92 @@
+from pathlib import Path
+
+
+def test_application_is_created(isolated_app_factory):
+    app = isolated_app_factory()
+
+    assert app is not None
+    assert app.name == "app"
+
+
+def test_application_uses_config(isolated_app_factory):
+    app = isolated_app_factory()
+
+    assert app.config["APP_NAME"] == "DataForge Studio"
+    assert app.config["MAX_CONTENT_LENGTH"] == 250 * 1024 * 1024
+
+
+def test_health_endpoint_returns_success(isolated_app_factory):
+    client = isolated_app_factory().test_client()
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "status": "ok",
+        "application": "DataForge Studio",
+    }
+
+
+def test_upload_and_export_directories_are_created(isolated_app_factory, tmp_path):
+    app = isolated_app_factory({
+        "UPLOAD_FOLDER": tmp_path / "custom-uploads",
+        "EXPORT_FOLDER": tmp_path / "custom-exports",
+        "DATASET_FOLDER": tmp_path / "custom-datasets",
+    })
+
+    assert Path(app.config["UPLOAD_FOLDER"]).is_dir()
+    assert Path(app.config["EXPORT_FOLDER"]).is_dir()
+    assert Path(app.config["DATASET_FOLDER"]).is_dir()
+    assert Path(app.config["MODEL_REGISTRY_FOLDER"]).is_dir()
+    assert Path(app.config["BATCH_INFERENCE_FOLDER"]).is_dir()
+
+
+def test_custom_configuration_is_applied(isolated_app_factory):
+    app = isolated_app_factory({"TESTING": True, "APP_NAME": "DataForge Test"})
+
+    assert app.config["TESTING"] is True
+    assert app.config["APP_NAME"] == "DataForge Test"
+
+
+def test_every_persistent_app_path_is_isolated(isolated_app_factory, tmp_path):
+    app = isolated_app_factory()
+    storage_keys = (
+        "DATABASE_PATH",
+        "UPLOAD_FOLDER",
+        "DATASET_FOLDER",
+        "PROFILE_FOLDER",
+        "RUN_FOLDER",
+        "REPORT_FOLDER",
+        "EXPORT_FOLDER",
+        "CHART_FOLDER",
+        "TEMP_FOLDER",
+        "LOG_FOLDER",
+        "MODEL_REGISTRY_FOLDER",
+        "BATCH_INFERENCE_FOLDER",
+        "ADVANCED_WORKSPACE_FOLDER",
+    )
+    test_root = tmp_path.resolve()
+
+    for key in storage_keys:
+        path = Path(app.config[key]).resolve()
+        assert path.is_relative_to(test_root), (key, path, test_root)
+
+
+
+def test_instance_directory_environment_override_is_respected(monkeypatch, tmp_path):
+    import importlib
+    import app.config as config_module
+
+    instance_dir = tmp_path / "persistent-dataforge"
+    monkeypatch.setenv("DATAFORGE_INSTANCE_DIR", str(instance_dir))
+    monkeypatch.delenv("DATAFORGE_DATABASE", raising=False)
+    reloaded = importlib.reload(config_module)
+    try:
+        assert reloaded.Config.INSTANCE_DIR == instance_dir
+        assert Path(reloaded.Config.DATABASE_PATH) == instance_dir / "database" / "dataforge.sqlite3"
+        assert Path(reloaded.Config.UPLOAD_FOLDER) == instance_dir / "uploads"
+        assert Path(reloaded.Config.REPORT_FOLDER) == instance_dir / "reports"
+        assert Path(reloaded.Config.LOG_FOLDER) == instance_dir / "logs"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config_module)

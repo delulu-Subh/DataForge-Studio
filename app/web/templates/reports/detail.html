@@ -1,0 +1,161 @@
+{% extends 'base.html' %}
+{% block title %}{{ report.title }} · DataForge Studio{% endblock %}
+
+{% macro render_table(table) %}
+<section class="report-table-block" aria-label="{{ table.caption or 'Analysis results table' }}">
+  <div class="report-table-heading">
+    <div>
+      <h3>{{ table.caption or 'Analysis results' }}</h3>
+      <small>{{ table.rows|length|number_format }} result row(s) · Values formatted for readability</small>
+    </div>
+    <span class="report-table-badge">RESULT TABLE</span>
+  </div>
+  <div class="table-wrap" role="region" tabindex="0" aria-label="{{ table.caption or 'Analysis results' }} — horizontally scrollable table">
+    <table>
+      <thead><tr>{% for c in table.columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in table.rows[:15] %}
+        <tr>{% for v in row %}<td>{{ v|display_value }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if table.rows|length > 15 %}
+  <details class="table-more">
+    <summary>Show {{ [table.rows|length - 15, 85]|min }} more rows</summary>
+    <div class="table-wrap" role="region" tabindex="0" aria-label="Additional {{ table.caption or 'analysis' }} rows">
+      <table>
+        <thead><tr>{% for c in table.columns %}<th scope="col">{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>
+          {% for row in table.rows[15:100] %}
+          <tr>{% for v in row %}<td>{{ v|display_value }}</td>{% endfor %}</tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if table.rows|length > 100 %}<small class="muted">The report preview is capped at 100 rows. Download the Excel report for the complete table.</small>{% endif %}
+  </details>
+  {% endif %}
+</section>
+{% endmacro %}
+
+{% block content %}
+<div class="breadcrumbs"><a href="{{ url_for('pages.reports_page') }}">Reports</a><span>/</span>{{ report.title }}</div>
+
+<section class="page-heading report-page-heading">
+  <div>
+    <span class="eyebrow">ANALYTICAL REPORT</span>
+    <h1>{{ report.title }}</h1>
+    <p>Run {{ run.id[:12] }} · {{ report.created_at[:19].replace('T',' ') }}</p>
+  </div>
+  <div class="heading-actions report-downloads">
+    <a class="button button-quiet" href="{{ url_for('api.download_report',run_id=run.id,kind='html') }}">HTML report</a>
+    <a class="button button-quiet" href="{{ url_for('api.download_report',run_id=run.id,kind='xlsx') }}">Excel</a>
+    <a class="button" href="{{ url_for('api.download_report',run_id=run.id,kind='pdf') }}">Download PDF</a>
+    <details class="export-menu">
+      <summary class="button button-quiet button-small">More exports <span aria-hidden="true">⌄</span></summary>
+      <div class="export-menu-items">
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='findings-csv') }}">Findings CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='numeric-summary-csv') }}">Numeric summary CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='categorical-summary-csv') }}">Categorical summary CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='group-analysis-csv') }}">Group analysis CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='statistical-tests-csv') }}">Statistical tests CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='correlations-csv') }}">Correlations CSV (raw and BH-adjusted p-values)</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='outliers-csv') }}">Outliers CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='historical-analysis-csv') }}">Historical analysis CSV</a>
+        <a href="{{ url_for('api.download_report',run_id=run.id,kind='data-quality-csv') }}">Data quality CSV</a>
+      </div>
+    </details>
+  </div>
+</section>
+
+<div class="report-layout">
+  <nav class="report-nav panel" aria-label="Report contents">
+    <strong>Report contents</strong>
+    {% for section in report.sections %}
+      <a href="#{{ section.id }}">{{ section.title }}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="report-content">
+    <div class="metric-grid three">
+      <div class="metric-card"><span>Rows analysed</span><strong>{{ run.result.summary.analysed_rows|number_format }}</strong><small>After configured filters</small></div>
+      <div class="metric-card"><span>Selected columns</span><strong>{{ run.result.summary.analysed_columns|number_format }}</strong><small>Included in this analysis</small></div>
+      <div class="metric-card"><span>Evidence-backed findings</span><strong>{{ run.result.findings|length|number_format }}</strong><small>Generated from calculated results</small></div>
+    </div>
+
+    {% for section in report.sections %}
+    <section class="panel report-section" id="{{ section.id }}">
+      <div class="report-section-head">
+        <span class="eyebrow">REPORT SECTION {{ '%02d'|format(loop.index) }}</span>
+        <h2>{{ section.title }}</h2>
+      </div>
+
+      {% for p in section.paragraphs %}
+        <p>{{ p }}</p>
+      {% endfor %}
+
+      {% for table in section.tables|default(([section.table] if section.table is defined and section.table else [])) %}
+        {{ render_table(table) }}
+      {% endfor %}
+
+      {% for finding in section.findings|default([]) %}
+      <article class="finding-card">
+        <span class="finding-type">{{ finding.type|replace('_',' ')|upper }}</span>
+        <h3>{{ finding.title }}</h3>
+        <p>{{ finding.narrative or finding.description }}</p>
+        <small>Sample size: {{ finding.sample_size|number_format }} · Source: {{ finding.source_analysis|replace('_',' ') }}</small>
+        {% if finding.evidence %}
+        <details class="evidence-disclosure">
+          <summary>Review supporting evidence</summary>
+          <dl class="evidence-grid">
+            {% for key, value in finding.evidence.items() %}
+            <div><dt>{{ key|replace('_',' ') }}</dt><dd>{{ value|display_value }}</dd></div>
+            {% endfor %}
+          </dl>
+        </details>
+        {% endif %}
+      </article>
+      {% endfor %}
+
+      {% for rec in section.recommendations|default([]) %}
+      <article class="recommendation-card">
+        <strong>{{ rec.title }}</strong>
+        <p>{{ rec.description }}</p>
+      </article>
+      {% endfor %}
+
+      {% if section.charts %}
+      <p class="chart-grid-note">On smaller screens, swipe within a chart to inspect its labels and full plotting area.</p>
+      <div class="chart-grid" aria-label="Charts for {{ section.title }}">
+        {% for chart in section.charts %}
+        <figure class="chart-card chart-{{ chart.type|default('generic') }}">
+          <figcaption class="chart-card-head">
+            <h3 class="chart-card-title">{{ chart.title }}</h3>
+            <p class="chart-description">
+              {% if chart.type == 'histogram' %}Distribution and frequency of the selected numeric values.
+              {% elif chart.type == 'box' %}Median, spread and potential outliers for the selected measure.
+              {% elif chart.type == 'bar' %}Compare values across the selected categories or groups.
+              {% elif chart.type == 'scatter' %}Explore the relationship between two numeric measures.
+              {% elif chart.type == 'line' %}Compare observed values across historical periods.
+              {% elif chart.type == 'heatmap' %}Review the direction and strength of pairwise correlations.
+              {% elif chart.type == 'pie' %}Review the relative share of the selected categories.
+              {% else %}Visual representation of the calculated analysis results.
+              {% endif %}
+            </p>
+          </figcaption>
+          <div class="plotly-chart chart-viewport" data-chart='{{ chart|tojson|forceescape }}' role="img" aria-label="{{ chart.title }}"></div>
+          <div class="chart-footer"><span>Calculated from selected observations</span><span>{{ chart.type|default('chart')|upper }}</span></div>
+        </figure>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static',filename='js/charts.js') }}"></script>
+{% endblock %}

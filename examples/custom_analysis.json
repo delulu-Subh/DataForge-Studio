@@ -1,0 +1,31 @@
+{
+  "analysis_mode": "custom",
+  "selected_columns": {
+    "numeric": ["Amount", "Profit", "Quantity"],
+    "categorical": ["Category", "Region", "PaymentMode"],
+    "datetime": ["OrderDate"],
+    "identifier": [],
+    "text": [],
+    "ignored": ["OrderID", "SubCategory"]
+  },
+  "analysis_modules": {
+    "data_quality": true,
+    "descriptive": true,
+    "distributions": true,
+    "correlations": true,
+    "group_analysis": true,
+    "outliers": true,
+    "statistical_tests": true,
+    "date_analysis": true
+  },
+  "metrics": ["count", "sum", "mean", "median", "minimum", "maximum", "standard_deviation"],
+  "group_by": ["Category"],
+  "filters": [],
+  "charts": ["bar", "histogram", "box", "scatter", "heatmap", "line"],
+  "report_sections": ["executive_summary", "dataset_overview", "data_quality", "descriptive_analysis", "relationships", "group_comparisons", "statistical_tests", "outliers", "historical_analysis", "findings", "recommendations", "charts", "methodology"],
+  "custom_metrics": [
+    {"name": "ProfitMargin", "formula": "Profit / Amount * 100"}
+  ],
+  "question": "Which category contributes the highest total Amount?",
+  "date_granularity": "monthly"
+}

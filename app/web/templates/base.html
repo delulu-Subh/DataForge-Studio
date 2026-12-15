@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08111F">
+  <meta name="description" content="DataForge Studio turns uploaded datasets into clear, evidence-backed analysis and reports.">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}DataForge Studio{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="{{ url_for('pages.home') }}" aria-label="DataForge Studio home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-copy">DataForge <small>STUDIO</small></span>
+      </a>
+
+      <div class="workspace-switcher">
+        <span class="workspace-dot" aria-hidden="true"></span>
+        <span><strong>Local workspace</strong><small>Private by default</small></span>
+        <span class="workspace-chevron" aria-hidden="true">⌄</span>
+      </div>
+
+      <div class="nav-label">WORKSPACE</div>
+      <nav class="primary-nav">
+        <a href="{{ url_for('pages.home') }}" class="nav-link {% if request.endpoint == 'pages.home' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">⌂</span><span>Overview</span>
+        </a>
+        <a href="{{ url_for('pages.datasets_page') }}" class="nav-link {% if request.endpoint in ['pages.datasets_page','pages.dataset_page','pages.explorer_page','pages.analysis_page'] %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">▤</span><span>Datasets</span>
+        </a>
+        <a href="{{ url_for('pages.reports_page') }}" class="nav-link {% if request.endpoint in ['pages.reports_page','pages.report_page'] %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">▧</span><span>Reports</span>
+        </a>
+        <a href="{{ url_for('pages.history_page') }}" class="nav-link {% if request.endpoint == 'pages.history_page' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">◷</span><span>Analysis history</span>
+        </a>
+      </nav>
+
+      <div class="nav-label nav-label-spaced">PREFERENCES</div>
+      <nav>
+        <a href="{{ url_for('pages.settings_page') }}" class="nav-link {% if request.endpoint == 'pages.settings_page' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">⚙</span><span>Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-foot">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>Processing stays on this device</span>
+        <small>DataForge Studio · Local-first</small>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-context">
+          <span class="eyebrow">DATA ANALYSIS WORKSPACE</span>
+          <span class="topbar-title">DataForge Studio</span>
+        </div>
+        <div class="topbar-actions">
+          <span class="privacy-indicator"><span class="status-dot" aria-hidden="true"></span> Local processing</span>
+          <a class="button button-primary button-small" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
+        </div>
+      </header>
+
+      <main id="main-content" class="content-wrap">
+        {% block content %}{% endblock %}
+      </main>
+
+      <footer class="footer">
+        <span class="footer-brand">DataForge Studio</span>
+        <span>Automated analysis. Evidence before interpretation.</span>
+      </footer>
+    </div>
+  </div>
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+  <script src="{{ url_for('static', filename='js/core.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,195 @@
+# DataForge Studio — Release QA and Remediation Record
+
+**Release marker:** `DFR-P3-003-2026-12-15`
+**Product scope:** Reporting-focused DataForge Studio.
+
+## Active product scope
+
+The supported release includes dataset ingestion and management, profiling, data quality, Data Explorer, descriptive/exploratory/statistical/custom analysis, charting, evidence-backed findings and recommendations, report generation, export and history. Model training/inference, AutoML, forecasting and specialised AI workspaces are not part of this release.
+
+## Code changes made after the acceptance audit
+
+- Registered `configure_observability()` and `init_security()` in the active Flask factory.
+- Enforced loopback-only local mode, HTTPS-only Basic authentication for remote deployments, synchronizer-token CSRF, same-origin API mutation validation and baseline security headers. HSTS is emitted only on secure requests.
+- Added production startup validation for strong secret keys, secure cookies, disabled debug mode, Basic authentication, trusted proxy configuration and enabled CSRF.
+- Kept forwarded-header trust opt-in and bounded by configured proxy count; the Waitress entry point disables the duplicate Werkzeug ProxyFix layer and configures Waitress's trusted proxy handling.
+- Implemented `/ready` with storage write probes and SQLite integrity/write probes; `/health` remains a minimal liveness check.
+- Added bounded Parquet/Arrow IPC batch reads and bounded JSON array/`data`-array parsing. Unsupported legacy Feather V1 or nested JSON document shapes fail closed when a row limit is configured.
+- Added explicit names to search/filter and analysis controls; dynamic remove buttons have descriptive names, status regions announce updates, Explorer sort headers support keyboard activation, and column ordering has keyboard controls as an alternative to drag-and-drop.
+- Removed the UI's truncation of multiple selected group-by dimensions. The grouping engine's 2,000-result cap is explained in the UI.
+- Aligned production dependencies and the optional PyArrow range; scoped setuptools package discovery to the active reporting modules.
+- Reconciled the current User Guide, Feature Guide and build/test status with the self-contained SVG renderer and reporting-only product scope.
+
+## Verification evidence
+
+The AN-005 baseline was validated by the owner-side Windows QA run: its browser
+report ended with `"passed": true` and the script ended with
+`QA commands completed successfully.` The exact pytest count was not present in
+the supplied output, so this record does not assign one.
+
+P3-003 preserves the P3-002 security, pagination, accessibility, atomic job
+admission and transactional report-publication changes. It adds the small-sample
+correlation-inference policy and a Render deployment configuration with a
+persistent instance directory.
+
+The P3-003 focused source checks cover the `n=3` reproduction, the `n=500` /
+`n=501` inference boundary, pairwise missingness, ties/non-finite values,
+multiple-testing family exclusion, report table wording, CSV/Excel metadata,
+the configurable instance directory, and source-release inclusion of Render
+and GitHub Actions files.
+
+The full Flask regression suite has **not** been executed in this build
+container: Flask/Werkzeug are not installed, and package-index access is
+unavailable. The earlier P3-002 Windows result of 488 passed and 3 skipped is
+not a test result for this P3-003 source. Run the complete Windows QA script and
+the GitHub Actions workflow against the new immutable candidate before
+acceptance.
+
+## Atomic publication of analysis reports
+
+Analysis report files are generated in a hidden, job-specific staging directory.
+The report JSON, HTML, XLSX and PDF must all exist and be non-empty before the
+report directory and run JSON are atomically promoted to their final locations.
+The analysis run, report metadata and completed job status are then committed in
+one SQLite transaction. On any caught failure, DataForge removes staged and
+promoted files and removes any run metadata if a commit acknowledgement was
+ambiguous. Failed jobs remain failed and are not exposed through report/history
+queries. The active regression tests inject exporter failures and a simulated
+post-commit failure to verify cleanup.
+
+## Read-only release audit
+
+After extracting a source-release ZIP, run the release hygiene and manifest audit
+from the project root:
+
+```powershell
+python scripts/release_audit.py
+```
+
+The command checks the current reporting-release file contract, core dependency
+metadata parity, the release marker shared by the QA script and release notes,
+all SHA-256 entries in `docs/RELEASE_MANIFEST.txt`, unmanifested source files,
+local secrets/runtime files, and local/production security documentation. It
+returns exit code `0` only when all checks pass and `1` when a check fails.
+Owner-added Markdown/JSON evidence under `docs/audits/` is allowed after ZIP
+extraction and is not treated as distributable application source.
+
+## Release decision
+
+**Remediated source candidate — not yet production-certified.** The previous P1 source defects are addressed in the modified working copy. Final acceptance depends on the complete post-edit test run and the external Windows/browser/proxy/optional-reader/performance checks listed above.
+
+
+## Windows backup-restore archive path validation
+
+`ops/restore_archive_validation.ps1` normalizes both slash characters before
+validating ZIP entry paths. Restore archives are restricted to the `instance/`,
+optional `reports/`, and root `backup-manifest.json` entries. Traversal segments,
+rooted/UNC/drive paths, NTFS alternate data streams, Windows device names,
+invalid trailing characters, duplicate/case-colliding paths, file/parent
+collisions, and symbolic links are rejected before extraction. The restore script
+validates a staged snapshot and extracts that same snapshot.
+
+The Windows QA runner executes `scripts/test_restore_archive_validation.ps1`
+without requiring Pester. Run it independently with:
+
+```powershell
+.\scripts\test_restore_archive_validation.ps1
+```
+
+
+## Atomic analysis job admission
+
+The analysis API delegates active-job admission to a single SQLite `BEGIN IMMEDIATE` transaction. The queued job row is inserted as the capacity reservation; all app instances sharing the database serialize the count-and-insert sequence. A full queue returns HTTP 429. If worker dispatch fails after reservation, the job is marked failed with stage `submission_failed` and no longer consumes active capacity. Tests cover concurrent independent repository connections, active/terminal state counting, the API limit response and dispatch-failure recovery.
+
+Run the focused capacity regressions with:
+
+```powershell
+python -m pytest tests/current/test_job_capacity.py tests/current/test_web_integration.py tests/current/test_jobs.py -q
+```
+
+
+## Correlation inference and multiple-comparison control (DFR-AN-005 / DFG-AN-001)
+
+The engine retains Pearson and Spearman coefficients for eligible numeric pairs.
+Inferential p-values are deliberately suppressed when a pair has fewer than 501
+pairwise-complete observations. SciPy documents the asymptotic Spearman
+p-value as accurate only for very large samples (`n > 500`); therefore the
+three-row perfect-rank example now reports rho = 1.0 but no p-value, no adjusted
+q-value, and an explicit `descriptive_only_p_values_suppressed` status. This
+prevents the misleading asymptotic `p=0.000` from being presented as evidence
+of significance. The same threshold is applied to Pearson p-values so the
+report does not imply that one method has more inferential support solely
+because it has a different small-sample approximation.
+
+For pairs with at least 501 complete observations, raw Pearson and Spearman
+p-values are combined into the declared Benjamini-Hochberg family. Suppressed
+and invalid p-values remain null and are excluded from the family. The report
+table, Excel Correlations worksheet and Correlations CSV expose sample size,
+inference status, method, and the suppression reason. The metadata reports the
+501-observation threshold and number of suppressed pairs.
+
+The 30-column cap bounds the maximum pair count at 435; the maximum inferential
+family is 870 p-values only when all 435 pairs meet the sample-size threshold.
+BH adjustment does not verify independence, sampling design, absence of
+confounding or practical significance; correlations remain exploratory.
+Run the correlation-specific regression tests with:
+
+```powershell
+python -m pytest tests/current/test_analysis.py tests/current/test_reporting.py tests/current/test_web_integration.py -q
+```
+
+## P3 security hardening — DFR-P3-SEC-001
+
+The application now sends a restrictive Content Security Policy with a fresh,
+cryptographically random nonce for the inline dataset bootstrap scripts and the
+inline CSS/JavaScript blocks in self-contained HTML report responses. The policy
+defaults resources to same-origin, blocks objects and framing, restricts forms
+and connections to same-origin, disallows inline event handlers and inline
+style attributes, and permits `blob:` images for the chart export renderer.
+Standalone HTML reports receive the current response nonce on their embedded
+style and script blocks. The dataset quality bar uses a semantic progress
+element, and chart exports use a CSS class instead of a JavaScript inline-style
+assignment. No `unsafe-inline` or `unsafe-eval` source is enabled.
+
+Every application response is marked `private, no-store`, with no-cache/expiry
+compatibility headers and `Vary: Cookie, Authorization`; this includes API
+responses, report/download responses, authentication failures and error pages.
+The goal is to prevent browser and intermediary caches from retaining private
+dataset content.
+
+Regression tests cover required CSP directives, nonce-to-inline-script matching,
+nonce rotation between requests, standalone HTML export nonce binding, removal
+of inline style dependencies, and no-store headers on HTML, API, health and
+error responses. These tests are part of the complete Windows QA run; this
+candidate is not accepted until that run passes.
+
+
+## Dataset-library pagination — DFR-P3-003
+
+Dataset page and API routes now use bounded SQL pagination. The repository reads
+the total count and one page from a single SQLite read snapshot, deserializes no
+more than the requested page of profile JSON, and orders by an indexed
+`created_at DESC, id DESC` key. The UI displays 25 records per page; the API
+accepts `page` and `per_page` with a 100-record maximum and returns total/page
+metadata. The home page retrieves only five recent profiles. Regression tests
+cover the repository, HTML navigation, API metadata and invalid parameters.
+
+## Settings diagnostics live announcements — DFR-P3-003
+
+Storage diagnostics now publish running, success and failure status changes to
+a dedicated `role=status`, `aria-live=polite`, `aria-atomic=true` region. The
+verbose diagnostic payload remains in a separately labelled output element. The
+button is disabled while a diagnostic request is active. Screen-reader testing
+remains part of the Windows accessibility acceptance work.
+
+
+## Hosted deployment configuration — DFR-P3-003
+
+`render.yaml` defines a single-instance Render Blueprint using Gunicorn, the
+managed HTTPS ingress, Basic authentication, secure cookies, one trusted
+forwarded-proxy hop and a persistent disk mounted at `/var/data`. The app's
+`DATAFORGE_INSTANCE_DIR` setting redirects uploads, SQLite, profiles, reports,
+exports and logs to that disk. Horizontal scaling is intentionally disabled
+because SQLite and the local filesystem are not a multi-instance storage
+architecture. The Blueprint uses a paid `0.5c-512mb` plan; deployment remains
+operator-controlled with `autoDeploy: false`.

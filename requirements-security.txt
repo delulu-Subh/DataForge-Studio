@@ -1,0 +1,4 @@
+# Optional local security and dependency analysis tools.
+pip-audit>=2.10,<3.0
+bandit>=1.8,<2.0
+ruff>=0.5,<1.0

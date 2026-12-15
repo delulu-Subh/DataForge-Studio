@@ -1,0 +1,266 @@
+"""Background analysis execution and atomic report publication."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import os
+import shutil
+import tempfile
+import uuid
+
+from flask import current_app
+
+from .repositories import ActiveJobLimitReached, Repository
+from .data.readers import read_dataset
+from .analysis.engine import run_analysis
+from .reporting import build_report, render_report_html
+from .exports import export_excel, export_pdf
+from .utils import json_dumps
+
+
+def _remove_generated_path(path: Path | None, logger, label: str) -> None:
+    """Best-effort cleanup for a path created by the current analysis job."""
+    if path is None:
+        return
+    try:
+        if path.is_symlink() or not path.is_dir():
+            path.unlink(missing_ok=True)
+        elif path.exists():
+            shutil.rmtree(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        # Preserve the original job failure while leaving a diagnostic for an
+        # operator. The path is always inside the configured report/run roots.
+        logger.exception("Could not remove failed analysis %s artifact: %s", label, path)
+
+
+class JobDispatchError(RuntimeError):
+    """Raised when a reserved analysis job cannot be accepted by the executor."""
+
+
+class JobManager:
+    def __init__(self, app):
+        self.app = app
+        self.executor = ThreadPoolExecutor(
+            max_workers=app.config["JOB_WORKERS"],
+            thread_name_prefix="dataforge-analysis",
+        )
+        self.repository = Repository(app.config["DATABASE_PATH"])
+
+    def submit_analysis(self, dataset_id, config):
+        job_id = uuid.uuid4().hex
+        now = datetime.now(timezone.utc).isoformat()
+        job = {
+            "id": job_id,
+            "dataset_id": dataset_id,
+            "status": "queued",
+            "progress": 0,
+            "stage": "queued",
+            "config": config,
+            "created_at": now,
+            "updated_at": now,
+        }
+        # The SQLite transaction counts and inserts the queued row under an
+        # IMMEDIATE write lock. The queued row is the durable capacity
+        # reservation and is visible to other app processes before dispatch.
+        self.repository.create_job(
+            job,
+            max_active_jobs=self.app.config["MAX_ACTIVE_JOBS"],
+        )
+        try:
+            self.executor.submit(self._execute_analysis, job_id, dataset_id, config)
+        except Exception as exc:
+            # A failed executor submission must release the reservation. A
+            # terminal failed row remains useful for diagnostics but no longer
+            # counts against MAX_ACTIVE_JOBS.
+            try:
+                self.repository.update_job(
+                    job_id,
+                    status="failed",
+                    progress=100,
+                    stage="submission_failed",
+                    error=f"Analysis worker could not be scheduled: {exc}"[:1000],
+                )
+            except Exception:
+                self.app.logger.exception(
+                    "Could not release active-job reservation %s after dispatch failure",
+                    job_id,
+                )
+            raise JobDispatchError("The analysis worker could not be scheduled.") from exc
+        return job
+
+    def _execute_analysis(self, job_id, dataset_id, config):
+        with self.app.app_context():
+            repo = Repository(current_app.config["DATABASE_PATH"])
+            run_id: str | None = None
+            staging_report_dir: Path | None = None
+            staged_run_path: Path | None = None
+            final_report_dir: Path | None = None
+            final_run_path: Path | None = None
+            report_published = False
+            run_file_published = False
+
+            try:
+                repo.update_job(
+                    job_id,
+                    status="running",
+                    progress=5,
+                    stage="loading_dataset",
+                )
+                dataset = repo.get_dataset(dataset_id)
+                if not dataset:
+                    raise ValueError("Dataset no longer exists.")
+
+                source_path = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
+                frame = read_dataset(
+                    source_path,
+                    dataset["extension"],
+                    max_rows=current_app.config["MAX_ROWS"],
+                )
+                repo.update_job(job_id, progress=25, stage="profiling_and_analysis")
+
+                from .data.profiling import build_profile
+
+                profile = build_profile(frame)
+                run_id = uuid.uuid4().hex
+                result = run_analysis(
+                    frame,
+                    profile,
+                    config,
+                    dataset_id,
+                    run_id,
+                    current_app.config["MAX_CHART_POINTS"],
+                )
+                repo.update_job(job_id, progress=70, stage="building_report")
+
+                run = {
+                    "id": run_id,
+                    "dataset_id": dataset_id,
+                    "job_id": job_id,
+                    "analysis_mode": result["analysis_type"],
+                    "config": result["metadata"]["analysis_config"],
+                    "result": result,
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                }
+                report = build_report(dataset, run, result)
+
+                report_root = Path(current_app.config["REPORT_FOLDER"])
+                run_root = Path(current_app.config["RUN_FOLDER"])
+                report_root.mkdir(parents=True, exist_ok=True)
+                run_root.mkdir(parents=True, exist_ok=True)
+
+                # All report exporters write into a hidden, job-specific staging
+                # directory. No route or report listing can discover this folder.
+                staging_report_dir = Path(
+                    tempfile.mkdtemp(
+                        prefix=f".staging-{job_id}-{run_id}-",
+                        dir=report_root,
+                    )
+                )
+                staged_report_json = staging_report_dir / "report.json"
+                staged_report_html = staging_report_dir / "report.html"
+                staged_report_xlsx = staging_report_dir / "report.xlsx"
+                staged_report_pdf = staging_report_dir / "report.pdf"
+
+                staged_report_json.write_text(json_dumps(report), encoding="utf-8")
+                staged_report_html.write_text(
+                    render_report_html(report),
+                    encoding="utf-8",
+                )
+                export_excel(result, report, staged_report_xlsx)
+                export_pdf(report, staged_report_pdf)
+
+                expected_report_files = (
+                    staged_report_json,
+                    staged_report_html,
+                    staged_report_xlsx,
+                    staged_report_pdf,
+                )
+                for artifact in expected_report_files:
+                    if not artifact.is_file() or artifact.stat().st_size <= 0:
+                        raise RuntimeError(
+                            f"Report generation did not produce a non-empty {artifact.name}."
+                        )
+
+                final_report_dir = report_root / run_id
+                final_run_path = run_root / f"{run_id}.json"
+                if final_report_dir.exists() or final_run_path.exists():
+                    raise FileExistsError(
+                        "A generated run identifier already exists; refusing to overwrite report data."
+                    )
+
+                # The run JSON is staged on the same filesystem as its final
+                # destination so the final rename is atomic on supported filesystems.
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    prefix=f".dataforge-{run_id}-",
+                    suffix=".tmp",
+                    dir=run_root,
+                    delete=False,
+                ) as stream:
+                    staged_run_path = Path(stream.name)
+                    stream.write(json_dumps({"run": run, "report": report}))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+
+                # Promote complete artifacts only after every exporter succeeds.
+                staging_report_dir.rename(final_report_dir)
+                report_published = True
+                staged_run_path.rename(final_run_path)
+                run_file_published = True
+
+                report_record = {
+                    "id": run_id,
+                    "run_id": run_id,
+                    "dataset_id": dataset_id,
+                    "title": report["title"],
+                    "html_path": str(final_report_dir / "report.html"),
+                    "pdf_path": str(final_report_dir / "report.pdf"),
+                    "xlsx_path": str(final_report_dir / "report.xlsx"),
+                    "created_at": report["created_at"],
+                }
+
+                # Run metadata, report metadata, and completed job status share
+                # one SQLite transaction. A failed insert cannot leave a run
+                # without its report or a completed job without its artifacts.
+                repo.complete_analysis(job_id, run, report_record)
+
+            except Exception as exc:
+                current_app.logger.exception("Analysis job %s failed", job_id)
+
+                # Delete a possibly committed run first (covers an ambiguous
+                # commit acknowledgement failure), then remove every path this
+                # job may have staged or promoted.
+                if run_id:
+                    try:
+                        repo.delete_run(run_id)
+                    except Exception:
+                        current_app.logger.exception(
+                            "Could not roll back analysis metadata for failed job %s",
+                            job_id,
+                        )
+
+                _remove_generated_path(staging_report_dir, current_app.logger, "staging report")
+                _remove_generated_path(staged_run_path, current_app.logger, "staged run")
+                if report_published:
+                    _remove_generated_path(final_report_dir, current_app.logger, "published report")
+                if run_file_published:
+                    _remove_generated_path(final_run_path, current_app.logger, "published run")
+
+                try:
+                    repo.update_job(
+                        job_id,
+                        status="failed",
+                        progress=100,
+                        stage="failed",
+                        error=str(exc)[:1000],
+                    )
+                except Exception:
+                    current_app.logger.exception(
+                        "Could not persist failed status for analysis job %s",
+                        job_id,
+                    )

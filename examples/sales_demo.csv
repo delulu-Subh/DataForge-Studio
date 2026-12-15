@@ -1,0 +1,25 @@
+OrderID,OrderDate,Region,Category,SubCategory,PaymentMode,Amount,Profit,Quantity
+1001,2026-01-03,East,Electronics,Accessories,UPI,12500,1850,2
+1002,2026-01-05,North,Furniture,Chairs,Card,8400,920,1
+1003,2026-01-09,East,Office Supplies,Paper,Cash,1250,310,5
+1004,2026-01-12,South,Electronics,Phones,Card,28900,3150,1
+1005,2026-01-18,West,Furniture,Tables,UPI,16700,1450,1
+1006,2026-01-22,North,Office Supplies,Binders,Cash,2250,480,8
+1007,2026-02-02,East,Electronics,Accessories,UPI,6300,1050,3
+1008,2026-02-07,South,Furniture,Chairs,Card,9200,1100,2
+1009,2026-02-11,West,Office Supplies,Paper,UPI,1850,390,7
+1010,2026-02-16,North,Electronics,Phones,Card,31500,3600,1
+1011,2026-02-21,East,Furniture,Tables,Cash,14200,1250,1
+1012,2026-02-26,South,Office Supplies,Binders,UPI,2750,520,9
+1013,2026-03-03,West,Electronics,Accessories,Card,7800,1250,2
+1014,2026-03-08,North,Furniture,Chairs,UPI,10500,1320,2
+1015,2026-03-13,East,Office Supplies,Paper,Cash,1600,360,6
+1016,2026-03-17,South,Electronics,Phones,UPI,33400,4100,1
+1017,2026-03-22,West,Furniture,Tables,Card,18400,1700,1
+1018,2026-03-28,North,Office Supplies,Binders,Cash,3100,610,10
+1019,2026-04-04,East,Electronics,Accessories,Card,6900,980,3
+1020,2026-04-09,South,Furniture,Chairs,UPI,9700,1030,2
+1021,2026-04-14,West,Office Supplies,Paper,Cash,1450,280,5
+1022,2026-04-19,North,Electronics,Phones,Card,29800,3250,1
+1023,2026-04-24,East,Furniture,Tables,UPI,15800,1390,1
+1024,2026-04-29,South,Office Supplies,Binders,Cash,2900,550,8

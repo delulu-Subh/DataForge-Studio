@@ -1,0 +1,9 @@
+# Direct package pins for the reporting-release Windows QA baseline.
+# This is intentionally not a complete transitive lockfile. For a reproducible
+# deployment, generate and review a complete lock for the exact Python/platform.
+Flask==3.1.3
+Werkzeug==3.1.9
+numpy==2.2.1
+pandas==2.2.3
+scipy==1.16.3
+waitress==3.0.2

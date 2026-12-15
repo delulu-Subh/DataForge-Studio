@@ -1,0 +1,185 @@
+import io
+import json
+import time
+
+import pytest
+
+
+
+@pytest.fixture
+def web_app(isolated_app_factory):
+    return isolated_app_factory()
+
+
+def csrf_headers(client):
+    client.get("/datasets")
+    with client.session_transaction() as session:
+        token = session["_dataforge_csrf_token"]
+    return {"X-CSRFToken": token}
+
+
+def upload_sales(client):
+    from pathlib import Path
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sales_demo.csv"
+    with sample_path.open("rb") as source:
+        response = client.post(
+            "/api/v1/datasets/upload",
+            data={"file": (io.BytesIO(source.read()), "sales_demo.csv")},
+            content_type="multipart/form-data",
+            headers=csrf_headers(client),
+        )
+    assert response.status_code == 201
+    return response.get_json()["dataset"]
+
+
+def wait_for_job(client, job_id, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/v1/jobs/{job_id}")
+        assert response.status_code == 200
+        job = response.get_json()["job"]
+        if job["status"] in {"completed", "failed"}:
+            return job
+        time.sleep(0.05)
+    pytest.fail("Analysis job did not finish before the test timeout.")
+
+
+def test_pages_and_dataset_explorer_are_integrated(web_app):
+    client = web_app.test_client()
+    for route in ("/", "/datasets", "/reports", "/history", "/settings", "/health"):
+        assert client.get(route).status_code == 200
+
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+    for route in (
+        f"/datasets/{dataset_id}",
+        f"/datasets/{dataset_id}/explorer",
+        f"/datasets/{dataset_id}/analysis",
+    ):
+        assert client.get(route).status_code == 200
+
+    response = client.get(f"/api/v1/datasets/{dataset_id}/records?limit=5")
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert len(payload["rows"]) == 5
+    assert payload["total_rows"] == dataset["row_count"]
+
+    invalid = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?sort_by=missing_column"
+    )
+    assert invalid.status_code == 400
+
+
+def test_upload_rejects_unsupported_and_missing_files(web_app):
+    client = web_app.test_client()
+    assert client.post("/api/v1/datasets/upload").status_code == 400
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (io.BytesIO(b"not a dataset"), "malware.exe")},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 415
+
+
+def test_automatic_analysis_report_exports_and_history_round_trip(web_app):
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    config_response = client.get(
+        f"/api/v1/datasets/{dataset_id}/default-config"
+    )
+    assert config_response.status_code == 200
+    config = config_response.get_json()["config"]
+
+    started = client.post(
+        "/api/v1/analysis",
+        json={"dataset_id": dataset_id, "config": config},
+        headers=csrf_headers(client),
+    )
+    assert started.status_code == 202
+    job = wait_for_job(client, started.get_json()["job_id"])
+    assert job["status"] == "completed", job.get("error")
+
+    run_id = job["run_id"]
+    report_api = client.get(f"/api/v1/reports/{run_id}")
+    assert report_api.status_code == 200
+    report = report_api.get_json()["report"]
+    assert report["run_id"] == run_id
+    assert report["sections"]
+
+    report_page = client.get(f"/reports/{run_id}")
+    assert report_page.status_code == 200
+    assert b"chart-viewport" in report_page.data
+    assert b"REPORT SECTION" in report_page.data
+
+    expected_types = {
+        "html": "text/html",
+        "pdf": "application/pdf",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "json": "application/json",
+        "findings-csv": "text/csv",
+        "numeric-summary-csv": "text/csv",
+        "correlations-csv": "text/csv",
+    }
+    for kind, content_type in expected_types.items():
+        response = client.get(
+            f"/api/v1/reports/{run_id}/download/{kind}"
+        )
+        assert response.status_code == 200, kind
+        assert response.content_type.startswith(content_type), (
+            kind,
+            response.content_type,
+        )
+        assert len(response.data) > 0
+        # File-backed report downloads expose an open file wrapper. Close the
+        # test response explicitly, matching the WSGI server's normal lifecycle.
+        response.close()
+
+    history = client.get("/api/v1/history")
+    assert history.status_code == 200
+    assert any(item["id"] == run_id for item in history.get_json()["runs"])
+
+
+def test_browser_origin_protection_rejects_cross_origin_state_changes(web_app):
+    client = web_app.test_client()
+    response = client.post(
+        "/api/v1/analysis",
+        json={},
+        headers={"Origin": "https://untrusted.example"},
+    )
+    assert response.status_code == 403
+
+
+def test_analysis_submission_returns_429_when_atomic_capacity_is_full(isolated_app_factory, monkeypatch):
+    app = isolated_app_factory({"MAX_ACTIVE_JOBS": 1})
+    client = app.test_client()
+    dataset = upload_sales(client)
+    manager = app.extensions["dataforge_jobs"]
+
+    class HoldingExecutor:
+        def submit(self, *_args, **_kwargs):
+            return object()
+
+    monkeypatch.setattr(manager, "executor", HoldingExecutor())
+    config = client.get(
+        f"/api/v1/datasets/{dataset['id']}/default-config"
+    ).get_json()["config"]
+    first = client.post(
+        "/api/v1/analysis",
+        json={"dataset_id": dataset["id"], "config": config},
+        headers=csrf_headers(client),
+    )
+    second = client.post(
+        "/api/v1/analysis",
+        json={"dataset_id": dataset["id"], "config": config},
+        headers=csrf_headers(client),
+    )
+
+    assert first.status_code == 202
+    assert second.status_code == 429
+    assert second.get_json()["error"] == "too_many_active_jobs"
+    assert second.get_json()["limit"] == 1
+    assert app.extensions["dataforge_jobs"].repository.count_active_jobs() == 1
+

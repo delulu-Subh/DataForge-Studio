@@ -1,0 +1,48 @@
+name: DataForge CI
+
+on:
+  push:
+    branches: ["main", "release/**"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-render.txt
+      - name: Install runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-render.txt pytest
+      - name: Compile Python sources
+        run: python -m compileall -q app run.py wsgi.py
+      - name: Run active regression suite
+        run: python -m pytest -q
+      - name: Build and audit immutable source release
+        shell: bash
+        run: |
+          mkdir -p /tmp/dataforge-release
+          python scripts/build_release.py --output /tmp/dataforge-release/DataForge-Studio.zip
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          archive = Path("/tmp/dataforge-release/DataForge-Studio.zip")
+          target = Path("/tmp/dataforge-release/extracted")
+          with ZipFile(archive) as source:
+              source.extractall(target)
+          PY
+          python scripts/release_audit.py --root /tmp/dataforge-release/extracted/DATAFORGE

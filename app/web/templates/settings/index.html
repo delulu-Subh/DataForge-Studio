@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block title %}Settings · DataForge{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <span class="eyebrow">APPLICATION</span>
+    <h1>Settings and diagnostics</h1>
+    <p>Review local storage, application limits and report-narrative mode.</p>
+  </div>
+</section>
+<section class="panel">
+  <h3>Runtime configuration</h3>
+  <div class="settings-grid">
+    <div><span>Maximum upload size</span><strong>{{ (config.MAX_CONTENT_LENGTH / 1024 / 1024)|round(1) }} MB</strong></div>
+    <div><span>Maximum rows</span><strong>{{ config.MAX_ROWS }}</strong></div>
+    <div><span>Background workers</span><strong>{{ config.JOB_WORKERS }}</strong></div>
+    <div><span>Host / Port</span><strong>{{ config.HOST }}:{{ config.PORT }}</strong></div>
+  </div>
+  <div class="settings-grid">
+    <div><span>Report narrative</span><strong>Deterministic evidence-backed mode</strong></div>
+    <div><span>External AI provider</span><strong>Not configured</strong></div>
+  </div>
+  <p class="helper">Change these settings through environment variables before starting the application. Do not edit runtime settings while jobs are executing.</p>
+  <button class="button button-quiet" id="run-diagnostics" type="button">Run storage diagnostics</button>
+  <p id="diagnostics-status" class="form-message" role="status" aria-live="polite" aria-atomic="true"></p>
+  <pre id="diagnostics-output" class="code-output" aria-label="Storage diagnostic details" hidden></pre>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static',filename='js/settings.js') }}"></script>{% endblock %}

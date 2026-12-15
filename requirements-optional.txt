@@ -1,0 +1,3 @@
+# Optional readers for additional tabular formats.
+pyarrow>=16.0,<30.0       # Parquet, Feather V2 and Arrow IPC
+xlrd>=2.0,<3.0            # Legacy .xls workbooks

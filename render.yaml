@@ -1,0 +1,66 @@
+# Render Blueprint for DataForge Studio.
+# SQLite and uploaded files require persistent single-instance storage.
+services:
+  - type: web
+    name: dataforge-studio
+    runtime: python
+    region: singapore
+    plan: 0.5c-512mb
+
+    buildCommand: pip install -r requirements-render.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 wsgi:app
+    healthCheckPath: /ready
+
+    autoDeployTrigger: 'off'
+
+    disk:
+      name: dataforge-instance
+      mountPath: /var/data
+      sizeGB: 1
+
+    envVars:
+      - key: DATAFORGE_ENV
+        value: production
+
+      - key: DATAFORGE_INSTANCE_DIR
+        value: /var/data/instance
+
+      - key: DATAFORGE_SECRET_KEY
+        generateValue: true
+
+      - key: DATAFORGE_ACCESS_MODE
+        value: basic
+
+      - key: DATAFORGE_ACCESS_USERNAME
+        value: dataforge-admin
+
+      - key: DATAFORGE_ACCESS_PASSWORD
+        generateValue: true
+
+      - key: DATAFORGE_COOKIE_SECURE
+        value: "1"
+
+      - key: DATAFORGE_CSRF_ENABLED
+        value: "1"
+
+      - key: DATAFORGE_DEBUG
+        value: "0"
+
+      - key: DATAFORGE_TRUSTED_PROXY_COUNT
+        value: "1"
+
+      - key: DATAFORGE_USE_PROXY_FIX
+        value: "1"
+
+      # 26 MiB total request cap allows approximately 25 MiB for the file plus multipart overhead.
+      - key: DATAFORGE_MAX_UPLOAD_BYTES
+        value: "27262976"
+
+      - key: DATAFORGE_MAX_ROWS
+        value: "100000"
+
+      - key: DATAFORGE_MAX_ACTIVE_JOBS
+        value: "1"
+
+      - key: DATAFORGE_JOB_WORKERS
+        value: "1"

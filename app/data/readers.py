@@ -1,0 +1,406 @@
+"""Bounded readers for the tabular formats supported by DataForge."""
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+import pandas as pd
+
+
+class DatasetReadError(ValueError):
+    """Raised when a dataset cannot be safely parsed or exceeds limits."""
+
+
+def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None) -> pd.DataFrame:
+    encodings = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
+    last_error: Exception | None = None
+    for encoding in encodings:
+        try:
+            if delimiter:
+                return pd.read_csv(
+                    path,
+                    sep=delimiter,
+                    encoding=encoding,
+                    nrows=nrows,
+                    low_memory=False,
+                )
+            with path.open("r", encoding=encoding, newline="") as handle:
+                sample = handle.read(65536)
+            try:
+                detected = csv.Sniffer().sniff(sample, delimiters=",\t;|").delimiter
+            except csv.Error:
+                detected = ","
+            return pd.read_csv(
+                path,
+                sep=detected,
+                encoding=encoding,
+                nrows=nrows,
+                low_memory=False,
+            )
+        except UnicodeDecodeError as exc:
+            last_error = exc
+        except pd.errors.ParserError as exc:
+            last_error = exc
+            if delimiter is None:
+                try:
+                    return pd.read_csv(
+                        path,
+                        sep=None,
+                        engine="python",
+                        encoding=encoding,
+                        nrows=nrows,
+                    )
+                except Exception as retry_error:  # keep the most useful parser failure
+                    last_error = retry_error
+    raise DatasetReadError(f"Could not parse delimited file: {last_error}")
+
+
+class _JSONStreamReader:
+    """Incrementally decode a top-level JSON array without loading the file.
+
+    This supports a JSON list of records and objects whose ``data`` property is
+    a record array. Other document shapes are rejected when a row cap is active
+    rather than falling back to an unbounded ``json.load``.
+    """
+
+    def __init__(self, path: Path, chunk_size: int = 65_536) -> None:
+        self._handle = path.open("r", encoding="utf-8-sig")
+        self._decoder = json.JSONDecoder()
+        self._chunk_size = chunk_size
+        self._buffer = ""
+        self._position = 0
+        self._eof = False
+
+    def close(self) -> None:
+        self._handle.close()
+
+    def _fill(self) -> None:
+        if self._position:
+            self._buffer = self._buffer[self._position:]
+            self._position = 0
+        chunk = self._handle.read(self._chunk_size)
+        if chunk:
+            self._buffer += chunk
+        else:
+            self._eof = True
+
+    def _ensure(self) -> bool:
+        while self._position >= len(self._buffer) and not self._eof:
+            self._fill()
+        return self._position < len(self._buffer)
+
+    def skip_whitespace(self) -> None:
+        while True:
+            while self._position < len(self._buffer) and self._buffer[self._position].isspace():
+                self._position += 1
+            if self._position < len(self._buffer) or self._eof:
+                return
+            self._fill()
+
+    def peek(self) -> str:
+        self.skip_whitespace()
+        if not self._ensure():
+            return ""
+        return self._buffer[self._position]
+
+    def consume(self, expected: str) -> None:
+        self.skip_whitespace()
+        if not self._ensure() or self._buffer[self._position] != expected:
+            raise DatasetReadError(f"Invalid JSON structure: expected {expected!r}.")
+        self._position += 1
+
+    def decode_value(self) -> Any:
+        while True:
+            self.skip_whitespace()
+            if not self._ensure():
+                raise DatasetReadError("Unexpected end of JSON document.")
+            try:
+                value, end = self._decoder.raw_decode(self._buffer, self._position)
+                self._position = end
+                return value
+            except json.JSONDecodeError as exc:
+                if self._eof:
+                    raise DatasetReadError(f"Invalid JSON document: {exc.msg}.") from exc
+                self._fill()
+
+    def read_array(self, max_rows: int) -> list[Any]:
+        self.consume("[")
+        records: list[Any] = []
+        if self.peek() == "]":
+            self.consume("]")
+            return records
+        while True:
+            records.append(self.decode_value())
+            if len(records) > max_rows:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                )
+            separator = self.peek()
+            if separator == ",":
+                self.consume(",")
+                continue
+            if separator == "]":
+                self.consume("]")
+                return records
+            raise DatasetReadError("Invalid JSON array: expected ',' or ']' after a record.")
+
+    def read_records(self, max_rows: int) -> list[Any]:
+        first = self.peek()
+        if first == "[":
+            records = self.read_array(max_rows)
+            if self.peek():
+                raise DatasetReadError("Unexpected content after the JSON document.")
+            return records
+        if first != "{":
+            raise DatasetReadError(
+                "Row-limited JSON must be a top-level array or an object containing a 'data' array."
+            )
+
+        self.consume("{")
+        records: list[Any] | None = None
+        while self.peek() != "}":
+            key = self.decode_value()
+            if not isinstance(key, str):
+                raise DatasetReadError("Invalid JSON object: property names must be strings.")
+            self.consume(":")
+            if key == "data" and self.peek() == "[":
+                records = self.read_array(max_rows)
+            else:
+                # Metadata and non-row properties are decoded one value at a
+                # time. The potentially large record array is always bounded.
+                self.decode_value()
+            separator = self.peek()
+            if separator == ",":
+                self.consume(",")
+                continue
+            if separator == "}":
+                break
+            raise DatasetReadError("Invalid JSON object: expected ',' or '}'.")
+        self.consume("}")
+        if records is None:
+            raise DatasetReadError(
+                "Row-limited JSON objects must contain a top-level 'data' array. "
+                "Convert this document to JSON Lines or a record array."
+            )
+        if self.peek():
+            raise DatasetReadError("Unexpected content after the JSON document.")
+        return records
+
+
+def _read_json_bounded(path: Path, max_rows: int) -> pd.DataFrame:
+    reader = _JSONStreamReader(path)
+    try:
+        records = reader.read_records(max_rows)
+    finally:
+        reader.close()
+    if not records:
+        raise DatasetReadError("The file does not contain any data records.")
+    return pd.json_normalize(records)
+
+
+def _bounded_arrow_table_to_frame(
+    pa: Any,
+    schema: Any,
+    batches: Iterable[Any],
+    max_rows: int | None,
+) -> pd.DataFrame:
+    """Convert batches to pandas while retaining at most max_rows + 1 rows."""
+    selected: list[Any] = []
+    row_count = 0
+    row_cap = max_rows + 1 if max_rows is not None else None
+
+    for batch in batches:
+        if row_cap is not None:
+            remaining = row_cap - row_count
+            if remaining <= 0:
+                break
+            if batch.num_rows > remaining:
+                batch = batch.slice(0, remaining)
+        if batch.num_rows:
+            selected.append(batch)
+            row_count += batch.num_rows
+        if row_cap is not None and row_count >= row_cap:
+            break
+
+    table = pa.Table.from_batches(selected, schema=schema)
+    return table.to_pandas()
+
+
+def _read_parquet(path: Path, max_rows: int | None) -> pd.DataFrame:
+    if max_rows is None:
+        return pd.read_parquet(path)
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise DatasetReadError(
+            "Row-limited Parquet reading requires the optional pyarrow package. "
+            "Install the readers extra to enforce the configured row limit safely."
+        ) from exc
+
+    parquet_file = pq.ParquetFile(path)
+    batch_size = min(65_536, max_rows + 1)
+    batches = parquet_file.iter_batches(batch_size=batch_size)
+    return _bounded_arrow_table_to_frame(pa, parquet_file.schema_arrow, batches, max_rows)
+
+
+def _read_ipc(path: Path, max_rows: int | None) -> pd.DataFrame:
+    try:
+        import pyarrow as pa
+        import pyarrow.dataset as ds
+        import pyarrow.ipc as ipc
+    except ImportError as exc:
+        raise DatasetReadError(
+            "Arrow/Feather reading requires the optional pyarrow package."
+        ) from exc
+
+    if max_rows is not None:
+        # Arrow IPC file record batches are stored with writer-defined sizes.
+        # Dataset scanning re-chunks them to the configured bound rather than
+        # materialising one potentially enormous record batch with get_batch().
+        try:
+            dataset = ds.dataset(str(path), format="ipc")
+            scanner = dataset.scanner(batch_size=min(65_536, max_rows + 1))
+            return _bounded_arrow_table_to_frame(
+                pa, dataset.schema, scanner.to_batches(), max_rows
+            )
+        except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError):
+            # Arrow streaming IPC files are not random-access datasets. Fall
+            # through to the stream reader, which reads one writer-defined
+            # record batch at a time and never builds a complete Arrow table.
+            pass
+
+    with path.open("rb") as source:
+        try:
+            reader = ipc.open_file(source)
+            if max_rows is None:
+                return reader.read_all().to_pandas()
+            # Defensive fallback for IPC implementations without dataset
+            # scanner support. Avoid pandas conversion until rows are capped.
+            batches = (reader.get_batch(index) for index in range(reader.num_record_batches))
+            return _bounded_arrow_table_to_frame(pa, reader.schema, batches, max_rows)
+        except (pa.ArrowInvalid, pa.ArrowTypeError, ValueError):
+            source.seek(0)
+            try:
+                reader = ipc.open_stream(source)
+            except (pa.ArrowInvalid, pa.ArrowTypeError, ValueError) as exc:
+                raise DatasetReadError("The Arrow file is not a valid IPC file or stream.") from exc
+            if max_rows is None:
+                return reader.read_all().to_pandas()
+
+            def stream_batches():
+                while True:
+                    try:
+                        yield reader.read_next_batch()
+                    except StopIteration:
+                        return
+
+            return _bounded_arrow_table_to_frame(pa, reader.schema, stream_batches(), max_rows)
+
+
+def _read_feather(path: Path, max_rows: int | None) -> pd.DataFrame:
+    # Feather V2 is Arrow IPC file format and supports bounded batch reads.
+    try:
+        return _read_ipc(path, max_rows)
+    except DatasetReadError as ipc_error:
+        if "requires the optional pyarrow package" in str(ipc_error):
+            raise
+        if max_rows is None:
+            try:
+                return pd.read_feather(path)
+            except Exception as exc:
+                raise DatasetReadError(f"Unable to read Feather file: {exc}") from exc
+
+        # Feather V1 does not expose a portable streaming API across supported
+        # PyArrow versions. Refuse a full-table load when a row cap is active;
+        # the operator can convert it to Feather V2 or Parquet instead.
+        raise DatasetReadError(
+            "This Feather file does not support bounded Arrow IPC reads. "
+            "Convert it to Feather V2 or Parquet before uploading so DataForge "
+            "can enforce its row limit without loading the entire file."
+        ) from ipc_error
+
+
+def _read_arrow(path: Path, max_rows: int | None) -> pd.DataFrame:
+    return _read_ipc(path, max_rows)
+
+
+def read_dataset(
+    path: str | Path,
+    extension: str | None = None,
+    max_rows: int | None = None,
+    delimiter: str | None = None,
+) -> pd.DataFrame:
+    path = Path(path)
+    ext = (extension or path.suffix.lstrip(".")).lower()
+    if max_rows is not None:
+        try:
+            max_rows = int(max_rows)
+        except (TypeError, ValueError) as exc:
+            raise DatasetReadError("The configured row limit must be a positive integer.") from exc
+        if max_rows < 1:
+            raise DatasetReadError("The configured row limit must be a positive integer.")
+
+    try:
+        if ext in {"csv", "tsv", "txt"}:
+            frame = _read_csv(
+                path,
+                delimiter or ("\t" if ext == "tsv" else None),
+                max_rows + 1 if max_rows is not None else None,
+            )
+        elif ext in {"jsonl", "ndjson"}:
+            frame = pd.read_json(
+                path,
+                lines=True,
+                nrows=max_rows + 1 if max_rows is not None else None,
+            )
+        elif ext == "json":
+            if max_rows is not None:
+                frame = _read_json_bounded(path, max_rows)
+            else:
+                try:
+                    frame = pd.read_json(path)
+                except ValueError:
+                    with path.open("r", encoding="utf-8-sig") as handle:
+                        raw = json.load(handle)
+                    if isinstance(raw, dict):
+                        raw = raw.get("data", raw)
+                    frame = pd.json_normalize(raw)
+        elif ext in {"xlsx", "xlsm", "xls"}:
+            frame = pd.read_excel(
+                path,
+                nrows=max_rows + 1 if max_rows is not None else None,
+            )
+        elif ext == "parquet":
+            frame = _read_parquet(path, max_rows)
+        elif ext == "feather":
+            frame = _read_feather(path, max_rows)
+        elif ext == "arrow":
+            frame = _read_arrow(path, max_rows)
+        else:
+            raise DatasetReadError(f"Unsupported file format: {ext}")
+    except ImportError as exc:
+        raise DatasetReadError(f"A reader dependency is missing: {exc}") from exc
+    except DatasetReadError:
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Unable to read {path.name}: {exc}") from exc
+
+    if frame is None or len(frame.columns) == 0:
+        raise DatasetReadError("The file does not contain a readable table.")
+    if frame.empty:
+        raise DatasetReadError("The dataset contains column headers but no data rows.")
+    if max_rows is not None and len(frame) > max_rows:
+        raise DatasetReadError(f"Dataset exceeds the configured limit of {max_rows:,} rows.")
+
+    frame.columns = [str(column).strip() or f"unnamed_{index + 1}" for index, column in enumerate(frame.columns)]
+    if frame.columns.duplicated().any():
+        seen: dict[str, int] = {}
+        new_columns: list[str] = []
+        for column in frame.columns:
+            seen[column] = seen.get(column, 0) + 1
+            new_columns.append(column if seen[column] == 1 else f"{column}_{seen[column]}")
+        frame.columns = new_columns
+    return frame

@@ -1,0 +1,59 @@
+from pathlib import Path
+
+from scripts.build_release import collect_release_files, validate_archive_names
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_release_allowlist_keeps_active_code_and_excludes_runtime_and_legacy():
+    relative = {path.relative_to(ROOT).as_posix() for path in collect_release_files()}
+    assert "app/__init__.py" in relative
+    assert "app/security.py" in relative
+    assert "app/data/readers.py" in relative
+    assert "tests/current/test_security_controls.py" in relative
+    assert "scripts/build_release.py" in relative
+    assert "scripts/update_release_manifest.py" in relative
+    assert "scripts/test_restore_archive_validation.ps1" in relative
+    assert ".python-version" in relative
+    assert "render.yaml" in relative
+    assert "requirements-render.txt" in relative
+    assert ".github/workflows/ci.yml" in relative
+    assert "docs/RENDER_DEPLOYMENT.md" in relative
+    assert "ops/restore_archive_validation.ps1" in relative
+    assert "tests/current/test_restore_archive_validation.py" in relative
+    assert "tests/current/test_jobs.py" in relative
+    assert "tests/current/test_job_capacity.py" in relative
+    assert not any(path.startswith(("instance/", ".venv/", "artifacts/", "models/", "reports/")) for path in relative)
+    assert not any(path.startswith(("app/services/", "app/routes/", "app/app/", "tests/legacy/")) for path in relative)
+    assert not any(path.endswith((".sqlite3", ".pkl", ".joblib", ".pyc")) for path in relative)
+
+
+def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths():
+    valid = [
+        "DATAFORGE/.python-version",
+        "DATAFORGE/README.md",
+        "DATAFORGE/app/__init__.py",
+        "DATAFORGE/app/security.py",
+        "DATAFORGE/app/data/readers.py",
+        "DATAFORGE/tests/current/test_security_controls.py",
+        "DATAFORGE/tests/current/test_job_capacity.py",
+        "DATAFORGE/tests/current/test_analysis.py",
+        "DATAFORGE/tests/current/test_reporting.py",
+        "DATAFORGE/tests/current/test_frontend_contracts.py",
+        "DATAFORGE/tests/current/test_web_integration.py",
+        "DATAFORGE/pyproject.toml",
+        "DATAFORGE/render.yaml",
+        "DATAFORGE/requirements-render.txt",
+        "DATAFORGE/.github/workflows/ci.yml",
+        "DATAFORGE/docs/RENDER_DEPLOYMENT.md",
+        "DATAFORGE/scripts/update_release_manifest.py",
+    ]
+    validate_archive_names(valid)
+
+    import pytest
+    with pytest.raises(RuntimeError, match="Unsafe path"):
+        validate_archive_names(valid + ["DATAFORGE/../../secret.txt"])
+
+    with pytest.raises(RuntimeError, match="Forbidden runtime or legacy path"):
+        validate_archive_names(valid + ["DATAFORGE/instance/database.sqlite3"])

@@ -1,0 +1,94 @@
+{% extends 'base.html' %}
+{% block title %}Datasets · DataForge Studio{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <span class="eyebrow">DATA MANAGEMENT</span>
+    <h1>Datasets</h1>
+    <p>Upload and manage the tabular data you want to analyse.</p>
+  </div>
+</section>
+
+<div class="upload-layout">
+  <section class="panel upload-panel">
+    <div class="panel-heading"><h3>Upload a dataset</h3><span class="pill">LOCAL STORAGE</span></div>
+    <form id="upload-form" action="{{ url_for('pages.datasets_upload_fallback') }}" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="dataset-file" name="file" accept=".csv,.tsv,.txt,.json,.jsonl,.ndjson,.xlsx,.xlsm,.xls,.parquet,.feather,.arrow" required>
+        <span class="upload-symbol">↥</span>
+        <strong>Drop your file here or <u>browse</u></strong>
+        <small>CSV, TSV, TXT, JSON, JSONL, Excel, Parquet, Feather or Arrow · Max 250 MB</small>
+      </label>
+      <div class="upload-file" id="upload-file" hidden></div>
+      <button class="button" type="submit" id="upload-button">Upload and profile</button>
+      <div class="form-message" id="upload-message" role="status" aria-live="polite">
+        {% if upload_error %}{{ upload_error }}{% endif %}
+      </div>
+    </form>
+  </section>
+  <section class="panel guidance-panel">
+    <h3>What happens after upload?</h3>
+    <ol class="steps">
+      <li><span>01</span><div><strong>Inspect</strong><small>DataForge detects columns, types and dataset structure.</small></div></li>
+      <li><span>02</span><div><strong>Profile</strong><small>Missingness, duplicates, descriptive statistics and data-quality signals are calculated.</small></div></li>
+      <li><span>03</span><div><strong>Analyse</strong><small>Choose automatic analysis or configure the exact columns and questions to investigate.</small></div></li>
+      <li><span>04</span><div><strong>Report</strong><small>Review evidence, charts, explanations and downloadable outputs.</small></div></li>
+    </ol>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-heading">
+    <div>
+      <h3>Uploaded datasets</h3>
+      <p>{{ dataset_total|number_format }} dataset(s) in this workspace</p>
+    </div>
+  </div>
+  {% if datasets %}
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Dataset</th><th>Rows</th><th>Columns</th><th>File size</th><th>Uploaded</th><th></th></tr></thead>
+      <tbody>
+      {% for d in datasets %}
+        <tr>
+          <td><a class="table-link" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}">{{ d.filename }}</a><small class="table-sub">{{ d.extension|upper }} · {{ d.id[:8] }}</small></td>
+          <td>{{ d.row_count|number_format }}</td>
+          <td>{{ d.column_count }}</td>
+          <td>{{ (d.file_size/1024)|round(1) }} KB</td>
+          <td>{{ d.created_at[:10] }}</td>
+          <td><a class="button button-quiet button-small" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}">Open</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <div class="empty-icon">▤</div>
+    <strong>Your dataset library is empty</strong>
+    <p>Upload CSV, Excel or another supported tabular file to get started.</p>
+  </div>
+  {% endif %}
+
+  <nav class="dataset-pagination" aria-label="Dataset list pagination">
+    <span class="dataset-pagination-summary">
+      Showing {{ dataset_start|number_format }}–{{ dataset_end|number_format }} of {{ dataset_total|number_format }} datasets
+    </span>
+    <div class="dataset-pagination-controls">
+      {% if has_previous %}
+        <a class="button button-quiet button-small" href="{{ url_for('pages.datasets_page', page=page - 1) }}" rel="prev">Previous</a>
+      {% else %}
+        <span class="button button-quiet button-small pagination-disabled" aria-disabled="true">Previous</span>
+      {% endif %}
+      <span class="dataset-pagination-current" aria-current="page">Page {{ page }} of {{ total_pages }}</span>
+      {% if has_next %}
+        <a class="button button-quiet button-small" href="{{ url_for('pages.datasets_page', page=page + 1) }}" rel="next">Next</a>
+      {% else %}
+        <span class="button button-quiet button-small pagination-disabled" aria-disabled="true">Next</span>
+      {% endif %}
+    </div>
+  </nav>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static',filename='js/upload.js') }}"></script>{% endblock %}
