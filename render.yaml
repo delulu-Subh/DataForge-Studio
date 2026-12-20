@@ -34,17 +34,9 @@ services:
       - key: DATAFORGE_SECRET_KEY
         generateValue: true
 
+      # No-login hosted demo; visitors are isolated by signed anonymous sessions.
       - key: DATAFORGE_ACCESS_MODE
-        value: basic
-
-      # Unauthenticated GET /ready is exclusively for Render probes.
-      - key: DATAFORGE_HEALTHCHECK_AUTH_EXEMPT
-        value: "1"
-      - key: DATAFORGE_ACCESS_USERNAME
-        value: dataforge-admin
-
-      - key: DATAFORGE_ACCESS_PASSWORD
-        generateValue: true
+        value: public
 
       - key: DATAFORGE_COOKIE_SECURE
         value: "1"
