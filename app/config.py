@@ -102,6 +102,9 @@ class Config:
         "DATAFORGE_TRUSTED_PROXY_COUNT", 0
     )
     USE_PROXY_FIX = _env_bool("DATAFORGE_USE_PROXY_FIX", True)
+    PROXY_TRUSTED_BY_WAITRESS = _env_bool(
+        "DATAFORGE_PROXY_TRUSTED_BY_WAITRESS", False
+    )
 
     CSRF_ENABLED = _env_bool("DATAFORGE_CSRF_ENABLED", True)
 

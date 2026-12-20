@@ -47,3 +47,42 @@ def test_production_configuration_rejects_disabled_proxy_fix(
 
     with pytest.raises(RuntimeError, match="DATAFORGE_USE_PROXY_FIX=1"):
         _validate_runtime_configuration(app)
+
+
+
+def test_production_configuration_accepts_waitress_native_proxy_handling(
+    valid_production_config: dict[str, object],
+) -> None:
+    app = Flask(__name__)
+    app.config.update(valid_production_config)
+    app.config["USE_PROXY_FIX"] = False
+    app.config["PROXY_TRUSTED_BY_WAITRESS"] = True
+
+    _validate_runtime_configuration(app)
+
+    assert app.config["USE_PROXY_FIX"] is False
+    assert app.config["PROXY_TRUSTED_BY_WAITRESS"] is True
+
+
+def test_production_configuration_rejects_missing_proxy_handler(
+    valid_production_config: dict[str, object],
+) -> None:
+    app = Flask(__name__)
+    app.config.update(valid_production_config)
+    app.config["USE_PROXY_FIX"] = False
+    app.config["PROXY_TRUSTED_BY_WAITRESS"] = False
+
+    with pytest.raises(RuntimeError, match="exactly one trusted-proxy handler"):
+        _validate_runtime_configuration(app)
+
+
+def test_production_configuration_rejects_double_proxy_handler(
+    valid_production_config: dict[str, object],
+) -> None:
+    app = Flask(__name__)
+    app.config.update(valid_production_config)
+    app.config["USE_PROXY_FIX"] = True
+    app.config["PROXY_TRUSTED_BY_WAITRESS"] = True
+
+    with pytest.raises(RuntimeError, match="exactly one trusted-proxy handler"):
+        _validate_runtime_configuration(app)

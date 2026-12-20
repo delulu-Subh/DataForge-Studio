@@ -125,9 +125,14 @@ def _validate_runtime_configuration(app: Flask) -> None:
                 "Production requires DATAFORGE_TRUSTED_PROXY_COUNT >= 1."
             )
 
-        if not app.config.get("USE_PROXY_FIX", True):
+        use_proxy_fix = bool(app.config.get("USE_PROXY_FIX", True))
+        waitress_owns_proxy_trust = bool(
+            app.config.get("PROXY_TRUSTED_BY_WAITRESS", False)
+        )
+        if use_proxy_fix == waitress_owns_proxy_trust:
             raise RuntimeError(
-                "Production requires DATAFORGE_USE_PROXY_FIX=1."
+                "Production requires exactly one trusted-proxy handler: "
+                "Werkzeug ProxyFix or Waitress trusted-proxy handling."
             )
 
         if not app.config.get("CSRF_ENABLED", True):
