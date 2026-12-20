@@ -180,7 +180,7 @@ def _prepare_storage(app: Flask) -> None:
             )
         # Render sets RENDER in its runtime. Do not start a production instance
         # on an ordinary ephemeral directory when the disk is required.
-        if os.environ.get("RENDER") and not os.path.ismount(str(persistent_root)):
+        if not os.path.ismount(str(persistent_root)):
             raise RuntimeError(
                 "The required persistent storage mount is not attached. "
                 "Refusing to start with ephemeral application data storage."

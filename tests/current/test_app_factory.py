@@ -90,3 +90,31 @@ def test_instance_directory_environment_override_is_respected(monkeypatch, tmp_p
     finally:
         monkeypatch.undo()
         importlib.reload(config_module)
+
+
+
+def test_required_persistent_storage_refuses_an_unmounted_directory(isolated_app_factory, tmp_path):
+    import pytest
+
+    storage_root = tmp_path / "persistent-volume"
+    storage_root.mkdir()
+    instance = storage_root / "instance"
+    with pytest.raises(RuntimeError, match="persistent storage mount is not attached"):
+        isolated_app_factory({
+            "PERSISTENT_STORAGE_ROOT": str(storage_root),
+            "INSTANCE_DIR": str(instance),
+            "REQUIRE_PERSISTENT_STORAGE": True,
+        })
+
+
+def test_required_persistent_storage_rejects_instance_outside_volume(isolated_app_factory, tmp_path):
+    import pytest
+
+    storage_root = tmp_path / "persistent-volume"
+    storage_root.mkdir()
+    with pytest.raises(RuntimeError, match="located underneath"):
+        isolated_app_factory({
+            "PERSISTENT_STORAGE_ROOT": str(storage_root),
+            "INSTANCE_DIR": str(tmp_path / "ephemeral-instance"),
+            "REQUIRE_PERSISTENT_STORAGE": True,
+        })
