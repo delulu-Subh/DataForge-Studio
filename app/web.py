@@ -92,17 +92,27 @@ def _render_dataset_listing(*, upload_error=None, status=200):
     ), status
 
 
+def _workspace_context():
+    """Build a bounded, live-data context shared by the landing scene and workspace."""
+    dataset_listing = repo().list_datasets_page(page=1, per_page=5)
+    return {
+        "datasets": dataset_listing["items"],
+        "dataset_count": dataset_listing["total"],
+        "reports": repo().list_reports(limit=5),
+        "report_count": repo().count_reports(),
+        "runs": repo().list_runs(limit=5),
+    }
+
+
 @pages.get("/")
 def home():
-    dataset_listing = repo().list_datasets_page(page=1, per_page=5)
-    reports = repo().list_reports(limit=5)
-    return render_template(
-        "home.html",
-        datasets=dataset_listing["items"],
-        reports=reports,
-        dataset_count=dataset_listing["total"],
-        report_count=repo().count_reports(),
-    )
+    return render_template("home.html", **_workspace_context())
+
+
+@pages.get("/workspace")
+def workspace_page():
+    """Render the standalone application dashboard using the same live workspace data."""
+    return render_template("workspace.html", **_workspace_context())
 
 
 @pages.get("/datasets")
