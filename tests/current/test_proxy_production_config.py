@@ -45,7 +45,7 @@ def test_production_configuration_rejects_disabled_proxy_fix(
     app.config.update(valid_production_config)
     app.config["USE_PROXY_FIX"] = False
 
-    with pytest.raises(RuntimeError, match="DATAFORGE_USE_PROXY_FIX=1"):
+    with pytest.raises(RuntimeError, match="exactly one trusted-proxy handler"):
         _validate_runtime_configuration(app)
 
 
