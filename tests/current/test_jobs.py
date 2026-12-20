@@ -266,6 +266,9 @@ def test_job_manager_redispatches_sqlite_queued_work_after_restart(
             self.submissions.append(args)
             return object()
 
+        def shutdown(self, wait=True, cancel_futures=False):
+            return None
+
     executor = RecordingExecutor()
     manager.executor = executor
 
