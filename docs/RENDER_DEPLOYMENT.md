@@ -11,7 +11,7 @@ managed HTTPS load balancer.
 - **WSGI server:** Gunicorn, bound to `0.0.0.0:$PORT` as required by Render.
 - **Health check:** Render polls `/ready`, which verifies writable persistent storage and SQLite readiness.
 - **TLS:** terminated by Render; the application trusts one forwarded proxy hop.
-- **Authentication:** HTTP Basic Authentication protects application routes. The only exception is the unauthenticated `GET /ready` platform probe, enabled by `DATAFORGE_HEALTHCHECK_AUTH_EXEMPT=1`.
+- **Access:** no username/password prompt. `DATAFORGE_ACCESS_MODE=public` creates a separate owner-scoped guest workspace for each browser's signed session; HTTPS, CSRF protection and security headers remain enabled.
 - **Storage:** `/var/data/instance` on a 1 GB persistent disk.
 - **Scaling:** one instance. Do not scale this service horizontally while SQLite and
   the local persistent disk are the active storage backend.
@@ -53,22 +53,24 @@ behavior. Keep at least one independent backup outside the service disk.
    from deploying automatically. Render uses `/ready` as the service health check.
 4. Wait for the service to finish its first deployment and open its generated
    `onrender.com` HTTPS URL.
-5. In the service's Environment page, reveal or rotate the generated
-   `DATAFORGE_ACCESS_PASSWORD`. Use `DATAFORGE_ACCESS_USERNAME` and that password
-   when signing in. Do not put either value in Git or support logs.
-6. Verify `/health` using Basic Authentication. Confirm `/ready` returns
-   `200` without credentials when storage and SQLite are ready, and `503`
+5. Open the generated `onrender.com` URL. No Basic Auth username or password
+   is required. Each new browser session receives an isolated guest workspace.
+6. Confirm `/ready` returns `200` when storage and SQLite are ready, and `503`
    when readiness checks fail. Then complete the upload -> profile -> analysis
-   -> report -> export workflow with a non-sensitive sample dataset.
+   -> report -> export workflow with a non-sensitive sample dataset. Do not
+   upload sensitive or irreplaceable data to the anonymous free demo.
 
 ## Operational limits
 
 This is a single-instance demo configuration, not a production architecture.
 The current application uses SQLite and a local filesystem. Do not increase the
 instance count or enable horizontal autoscaling with this disk/database design.
-Before handling real customer or regulated data, design managed database/object
-storage, backup retention, monitoring, resource limits, dependency scanning and
-a documented incident/recovery process.
+The anonymous guest workspace is scoped to the signed browser session and
+expires from the visitor's perspective when that cookie is lost or expires.
+Before handling real customer or regulated data, switch to recoverable named
+accounts and design managed database/object storage, backup retention,
+monitoring, abuse controls, dependency scanning and a documented
+incident/recovery process.
 
 ## Local pre-deployment checks
 
