@@ -220,3 +220,17 @@ The account-mode transition also requires an admin to be provisioned against
 the persistent database before changing `DATAFORGE_ACCESS_MODE` from
 `basic` to `accounts`. The first admin can claim legacy shared data using
 the provisioning script after a backup is taken.
+
+
+## Additional authorization and recovery checks
+
+The remediation regression suite exercises owner isolation across dataset
+listing, profile, preview, records, selected-view export, deletion, report page,
+PDF/XLSX/HTML/JSON report downloads, analysis history and job cancellation.
+Filesystem-backed report downloads are authorized against the owner-scoped
+analysis run before a file path is opened. The completed-job run lookup also
+includes the authenticated owner.
+
+For the single-instance SQLite deployment, queued jobs survive a restart and
+are redispatched by the new process. Jobs already running at process stop are
+recorded as interrupted and can be retried using their saved configuration.

@@ -15,10 +15,10 @@ def main() -> int:
         raise SystemExit("Set DATAFORGE_ENV=production before starting Waitress.")
 
     access_mode = os.environ.get("DATAFORGE_ACCESS_MODE", "local").strip().lower()
-    if access_mode != "basic":
+    if access_mode not in {"basic", "accounts"}:
         raise SystemExit(
-            "Production Waitress mode requires DATAFORGE_ACCESS_MODE=basic. "
-            "Use HTTPS at a reverse proxy and set a strong DATAFORGE_ACCESS_PASSWORD."
+            "Production Waitress mode requires DATAFORGE_ACCESS_MODE=basic or accounts. "
+            "Use HTTPS at a reverse proxy and provision an admin before accounts mode."
         )
 
     try:

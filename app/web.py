@@ -621,10 +621,13 @@ def get_job(job_id):
             # Reuse the database context manager so both transaction handling
             # and connection closure are guaranteed on every path.
             with connect(current_app.config["DATABASE_PATH"]) as conn:
-                row = conn.execute(
-                    "SELECT id FROM analysis_runs WHERE job_id=?",
-                    (job_id,),
-                ).fetchone()
+                owner_id = getattr(g, "dataforge_user_id", None)
+                sql = "SELECT id FROM analysis_runs WHERE job_id=?"
+                params = [job_id]
+                if owner_id is not None:
+                    sql += " AND owner_id=?"
+                    params.append(owner_id)
+                row = conn.execute(sql, params).fetchone()
                 if row:
                     job["run_id"] = row[0]
     return jsonify({"job":job})
@@ -643,9 +646,12 @@ def get_report(run_id):
 @api.get("/reports/<run_id>/download/<kind>")
 def download_report(run_id,kind):
     if not re.fullmatch(r"[0-9a-f]{32}", run_id): abort(404)
+    # Enforce owner authorization before touching any report artifact path.
+    # CSV exports read the run from the repository; PDF/XLSX/HTML/JSON are
+    # filesystem-backed and must not rely on an unguessable run ID as access control.
+    run = repo().get_run(run_id)
+    if not run: abort(404)
     if kind in {"findings-csv","group-analysis-csv","statistical-tests-csv","correlations-csv","numeric-summary-csv","categorical-summary-csv","outliers-csv","historical-analysis-csv","data-quality-csv"}:
-        run=repo().get_run(run_id)
-        if not run: abort(404)
         from .exports import export_result_csv
         payload=export_result_csv(run["result"],kind)
         return Response(payload,mimetype="text/csv",headers={"Content-Disposition":f"attachment; filename=dataforge-{kind}-{run_id[:8]}.csv"})

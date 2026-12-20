@@ -146,6 +146,21 @@ def test_account_login_scopes_dataset_report_and_history_routes(isolated_app_fac
     assert history.status_code == 200
     assert [item["id"] for item in history.get_json()["runs"]] == [first_run]
 
+    # Dataset read, export and report-download routes must not expose
+    # another user's records or filesystem-backed report artifacts.
+    assert client.get(f"/api/v1/datasets/{second_dataset}/preview").status_code == 404
+    assert client.get(f"/api/v1/datasets/{second_dataset}/records").status_code == 404
+    assert client.get(f"/api/v1/datasets/{second_dataset}/export").status_code == 404
+
+    from pathlib import Path
+    foreign_report_dir = Path(app.config["REPORT_FOLDER"]) / second_run
+    foreign_report_dir.mkdir(parents=True, exist_ok=True)
+    for kind in ("pdf", "xlsx", "html", "json"):
+        (foreign_report_dir / f"report.{kind}").write_bytes(b"foreign report")
+        assert client.get(
+            f"/api/v1/reports/{second_run}/download/{kind}"
+        ).status_code == 404
+
     logout = client.post("/logout", headers=_csrf(client))
     assert logout.status_code == 302
     assert logout.headers["Location"].endswith("/login")

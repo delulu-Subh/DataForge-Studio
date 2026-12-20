@@ -189,10 +189,12 @@ Jobs expose `queued`, `running`, `completed`, `failed`, `cancelled`,
 immediately. Running cancellation and the configured
 `DATAFORGE_JOB_TIMEOUT_SECONDS` are cooperative: a Python thread is checked
 between processing/report stages and cannot be forcibly interrupted during a
-single long-running calculation. After a restart, active jobs are marked
-`failed/interrupted`, recorded with a finish time and may be resubmitted from
-their saved configuration. A retry creates a new job; it does not reuse the
-old job identifier.
+single long-running calculation. After a restart, jobs that were still `queued` are redispatched from their
+SQLite-persisted dataset/configuration records. Jobs that had entered
+`running` are marked `failed/interrupted`, recorded with a finish time and
+may be resubmitted from their saved configuration. A retry creates a new job;
+it does not reuse the old job identifier. This recovery model relies on the
+single-instance persistent SQLite database; it is not a distributed queue.
 
 ## 10. Render persistent storage requirement
 
