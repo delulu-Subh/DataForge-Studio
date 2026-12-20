@@ -1560,9 +1560,9 @@ body {
   color: rgba(245,244,247,.58); font-size: 9px;
 }
 .sidebar-foot .status-dot { width: 6px; height: 6px; box-shadow: 0 0 0 3px rgba(231,189,100,.09); }
-.main-area { margin-left: 240px; min-width: 0; }
+.main-area { margin-left: 240px; min-width: 0; position: relative; }
 .topbar {
-  position: absolute; top: 0; right: 0; left: 240px; z-index: 18;
+  position: absolute; top: 0; right: 0; left: 0; z-index: 18;
   display: flex; justify-content: flex-end; min-height: 0; height: 0;
   padding: 0 clamp(20px, 2.5vw, 38px); border: 0; background: transparent;
   backdrop-filter: none; pointer-events: none;
