@@ -47,36 +47,43 @@ append, forwarded protocol/client headers. Waitress trusts only the local proxy
 peer (`127.0.0.1`) and the configured hop count; it processes the forwarded
 headers itself so they are not interpreted twice by Flask middleware.
 
-## 3. Configure production secrets
+## 3. Configure production access
 
-Generate two independent random secrets in PowerShell:
+Generate a strong application signing secret and configure the access mode:
 
 ```powershell
 $env:DATAFORGE_SECRET_KEY = (& "$env:LOCALAPPDATA\anaconda3\python.exe" -c "import secrets; print(secrets.token_urlsafe(48))")
-$env:DATAFORGE_ACCESS_PASSWORD = (& "$env:LOCALAPPDATA\anaconda3\python.exe" -c "import secrets; print(secrets.token_urlsafe(36))")
-$env:DATAFORGE_ACCESS_USERNAME = "dataforge-admin"
 $env:DATAFORGE_ENV = "production"
 $env:DATAFORGE_COOKIE_SECURE = "1"
-$env:DATAFORGE_ACCESS_MODE = "basic"
+$env:DATAFORGE_ACCESS_MODE = "public"
 $env:DATAFORGE_TRUSTED_PROXY_COUNT = "1"
 $env:DATAFORGE_PORT = "8080"
 $env:DATAFORGE_WAITRESS_THREADS = "8"
 ```
 
-Keep the secrets in a protected service environment or Windows Credential
-Manager/secret store. Do not commit them, put them in a shared `.env` file, or
-paste them into support logs. With the variables set in the current PowerShell
-session, start the server:
+`public` makes the application reachable without a username or password.
+Each browser receives a random guest principal in a signed, secure session
+cookie. Dataset, job, analysis-run and report repositories still scope every
+request to that principal. The default session lifetime is eight hours;
+clearing the cookie starts a new workspace and cannot recover the previous
+one. Do not treat anonymous sessions as durable customer accounts.
+
+For a private shared workspace instead, set `DATAFORGE_ACCESS_MODE=basic` and
+also configure a strong `DATAFORGE_ACCESS_USERNAME` and
+`DATAFORGE_ACCESS_PASSWORD` (at least 24 characters). For named, recoverable
+workspaces, provision an administrator and use `DATAFORGE_ACCESS_MODE=accounts`.
+
+Keep `DATAFORGE_SECRET_KEY` in a protected service environment or secret store.
+Do not commit it, put it in a shared `.env` file, or paste it into support logs.
+With the variables set in the current PowerShell session, start the server:
 
 ```powershell
 & "$env:LOCALAPPDATA\anaconda3\python.exe" run_waitress.py
 ```
 
-The runner fails closed unless production mode, Basic authentication, a
-configured trusted proxy count and Waitress are available. It binds only to
-`127.0.0.1`. `SESSION_COOKIE_SECURE` is required by production configuration;
-users must access the application through the HTTPS proxy so secure cookies
-work correctly.
+The runner requires production mode, a configured trusted proxy count and
+Waitress. It binds only to `127.0.0.1`. Production requires secure session
+cookies; users must access the application through the HTTPS proxy.
 
 For a reverse proxy that is not on the same host, do not reuse this topology
 without redesigning the trust boundary and firewall rules. The current runner
@@ -91,12 +98,11 @@ is intentionally loopback-only.
   probe against the configured database.
 - A readiness failure returns HTTP 503 without disclosing filesystem paths.
 
-By default, both endpoints are protected by the configured access mode.
-The Render Blueprint explicitly enables a narrowly scoped exception:
-`DATAFORGE_HEALTHCHECK_AUTH_EXEMPT=1` permits only unauthenticated `GET /ready`
-so Render can probe service readiness. `/health` and all other application
-routes remain protected by Basic Authentication. Non-Render production
-deployments keep this exception disabled unless explicitly configured.
+In `public` mode both endpoints are reachable without credentials; readiness
+returns only generic status and check results. In `basic` and `accounts` modes,
+the Render health-check exception may permit only unauthenticated `GET /ready`.
+It does not exempt any application route. Non-Render deployments keep that
+exception disabled unless explicitly configured.
 Readiness does not prove that every optional file reader or a complete
 upload/analysis/report workflow is healthy; those require workflow-specific checks.
 
@@ -159,9 +165,11 @@ remain in use.
 
 ## 8. Individual-account mode and ownership
 
-The existing `basic` mode remains one shared authenticated workspace. It is
-not individual-user isolation. For private user workspaces, provision the first
-admin from a trusted shell with access to the persistent database:
+The `public` mode offers no-login access with a separate owner-scoped guest
+workspace per browser session; it is not a recoverable identity. The `basic`
+mode remains one shared authenticated workspace. For named, recoverable private
+workspaces, provision the first admin from a trusted shell with access to the
+persistent database:
 
 ```powershell
 python ops/create_dataforge_user.py --email admin@example.com --name "Workspace Admin" --role admin --claim-legacy
