@@ -1977,3 +1977,10 @@ select option { background: #151210; color: var(--fg); }
  .ambrel-stage.fibre-reduced-motion .story-centered .story-lede{margin-inline:0}
  .ambrel-stage.fibre-reduced-motion .forge-dashboard{position:relative;inset:auto;width:calc(100% - 28px);max-height:none;min-height:0;margin:22px auto;opacity:1!important;visibility:visible!important;transform:none!important}
 }
+
+
+/* Keep the smallest report chart viewport at or above the supported mobile width. */
+@media (max-width:390px) {
+  .report-section { padding-inline:12px; }
+  .chart-card, .chart-card.chart-heatmap { padding-inline:11px; }
+}
