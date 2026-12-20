@@ -13,37 +13,46 @@
 </head>
 <body class="{% if request.endpoint == 'pages.home' %}overview-route{% else %}workspace-route{% endif %}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
+  {% if dataset is defined and dataset %}
+    {% set explorer_href = url_for('pages.explorer_page', dataset_id=dataset.id) %}
+  {% elif datasets is defined and datasets %}
+    {% set explorer_href = url_for('pages.explorer_page', dataset_id=datasets[0].id) %}
+  {% else %}
+    {% set explorer_href = url_for('pages.datasets_page') %}
+  {% endif %}
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <a class="brand" href="{{ url_for('pages.home') }}" aria-label="DataForge Studio home">
-        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-mark" aria-hidden="true">D</span>
         <span class="brand-copy">DataForge <small>STUDIO</small></span>
       </a>
 
-      <div class="workspace-switcher">
-        <span class="workspace-dot" aria-hidden="true"></span>
-        <span><strong>Application workspace</strong><small>Stored in configured location</small></span>
-        <span class="workspace-chevron" aria-hidden="true">⌄</span>
+      <div class="sidebar-context">
+        <span class="sidebar-context-label">DATA ANALYSIS WORKSPACE</span>
+        <span class="sidebar-context-name">Workspace</span>
       </div>
 
       <div class="nav-label">WORKSPACE</div>
-      <nav class="primary-nav">
+      <nav class="primary-nav" aria-label="Workspace">
         <a href="{{ url_for('pages.home') }}" class="nav-link {% if request.endpoint == 'pages.home' %}active{% endif %}">
-          <span class="nav-icon" aria-hidden="true">⌂</span><span>Overview</span>
+          <span class="nav-icon" aria-hidden="true">◈</span><span>Overview</span>
         </a>
-        <a href="{{ url_for('pages.datasets_page') }}" class="nav-link {% if request.endpoint in ['pages.datasets_page','pages.dataset_page','pages.explorer_page','pages.analysis_page'] %}active{% endif %}">
+        <a href="{{ url_for('pages.datasets_page') }}" class="nav-link {% if request.endpoint in ['pages.datasets_page','pages.dataset_page','pages.analysis_page'] %}active{% endif %}">
           <span class="nav-icon" aria-hidden="true">▤</span><span>Datasets</span>
+        </a>
+        <a href="{{ explorer_href }}" class="nav-link {% if request.endpoint == 'pages.explorer_page' %}active{% endif %}">
+          <span class="nav-icon" aria-hidden="true">⌘</span><span>Explorer</span>
         </a>
         <a href="{{ url_for('pages.reports_page') }}" class="nav-link {% if request.endpoint in ['pages.reports_page','pages.report_page'] %}active{% endif %}">
           <span class="nav-icon" aria-hidden="true">▧</span><span>Reports</span>
         </a>
         <a href="{{ url_for('pages.history_page') }}" class="nav-link {% if request.endpoint == 'pages.history_page' %}active{% endif %}">
-          <span class="nav-icon" aria-hidden="true">◷</span><span>Analysis history</span>
+          <span class="nav-icon" aria-hidden="true">◷</span><span>History</span>
         </a>
       </nav>
 
       <div class="nav-label nav-label-spaced">PREFERENCES</div>
-      <nav>
+      <nav class="secondary-nav" aria-label="Preferences">
         <a href="{{ url_for('pages.settings_page') }}" class="nav-link {% if request.endpoint == 'pages.settings_page' %}active{% endif %}">
           <span class="nav-icon" aria-hidden="true">⚙</span><span>Settings</span>
         </a>
@@ -51,27 +60,24 @@
 
       <div class="sidebar-foot">
         <span class="status-dot" aria-hidden="true"></span>
-        <span>Processing uses this application</span>
-        <small>DataForge Studio · Workspace</small>
+        <span>Workspace ready</span>
       </div>
     </aside>
 
     <div class="main-area">
-      <header class="topbar">
+      <header class="topbar" aria-label="Workspace actions">
         <div class="topbar-context">
           <span class="eyebrow">DATA ANALYSIS WORKSPACE</span>
           <span class="topbar-title">DataForge Studio</span>
         </div>
         <div class="topbar-actions">
-          <span class="privacy-indicator"><span class="status-dot" aria-hidden="true"></span> App-managed processing</span>
-          <a class="button button-primary button-small" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
+          <a class="button button-quiet button-small" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
         </div>
       </header>
 
       <main id="main-content" class="content-wrap">
         {% block content %}{% endblock %}
       </main>
-
       <footer class="footer">
         <span class="footer-brand">DataForge Studio</span>
         <span>Automated analysis. Evidence before interpretation.</span>

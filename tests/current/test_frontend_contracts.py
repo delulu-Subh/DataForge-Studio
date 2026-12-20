@@ -180,36 +180,46 @@ def test_report_exposes_correlation_csv_with_raw_and_adjusted_p_values():
     assert '"spearman_p_bh_adjusted"' in audit
 
 
-def test_ambrel_overview_is_scroll_driven_and_keeps_real_workspace_content():
+def test_unified_workspace_shell_matches_the_reference_design_across_routes():
+    base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
+    css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
+
+    for label in ("Overview", "Datasets", "Explorer", "Reports", "History", "Settings"):
+        assert label in base
+    assert 'class="brand-mark" aria-hidden="true">D</span>' in base
+    assert 'class="sidebar-context"' in base
+    assert 'class="topbar-actions"' in base
+    assert "--surface: #151210" in css
+    assert "--surface-raised: #211a13" in css
+    assert ".sidebar {\n  width: 240px" in css
+    assert ".overview-metrics" in css
+    assert ".overview-workflow" in css
+    assert ".overview-record" in css
+
+
+def test_workspace_overview_uses_live_data_and_static_reference_layout():
     home = (ROOT / "app/web/templates/home.html").read_text(encoding="utf-8")
     base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
-    script = (ROOT / "app/web/static/js/fibre-story.js").read_text(encoding="utf-8")
-    css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
 
-    assert 'id="ambrel-track"' in home
-    assert 'id="ambrel-stage"' in home
-    assert 'id="fibre-canvas"' in home
-    assert 'data-story-panel="dashboard"' in home
-    assert "{{ dataset_count }}" in home and "{{ report_count }}" in home
-    assert "d.filename" in home and "d.extension|upper" in home and "r.title" in home
-    assert "url_for('pages.dataset_page'" in home
-    assert "url_for('pages.report_page'" in home
-    assert "getContext(" in script and '"webgl2"' in script
-    assert "Math.exp(-dt / 150)" in script
-    assert "prefers-reduced-motion: reduce" in script
-    assert "pointer-events: none" in css
-    assert "overview-route" in base
-    assert "Processing stays on this device" not in base
-    assert "Local processing" not in base
+    assert "{{ dataset_count|number_format }}" in home
+    assert "{{ report_count|number_format }}" in home
+    assert "d.filename" in home and "d.row_count|number_format" in home
+    assert "r.title" in home and "r.filename" in home
+    assert "Recent datasets" in home and "Recent reports" in home
+    assert "One connected analytical process" in home
+    assert "ambrel-track" not in home
+    assert "fibre-canvas" not in home
+    assert "aria-label=\"Primary navigation\"" in base
+    assert 'id="main-content"' in base
 
 
-def test_ambrel_overview_has_mobile_dashboard_and_motion_fallbacks():
-    css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
-    script = (ROOT / "app/web/static/js/fibre-story.js").read_text(encoding="utf-8")
-
-    assert "max-width: 820px" in css
-    assert ".forge-dash-side { display: none; }" in css
-    assert ".forge-kpis { grid-template-columns: repeat(2" in css
-    assert "fibre-webgl-fallback" in script
-    assert "canvas.hidden = true" in script
-    assert "reducedMotion.matches" in script
+def test_all_operational_templates_inherit_the_same_visual_shell():
+    template_root = ROOT / "app/web/templates"
+    page_templates = (
+        "datasets/list.html", "datasets/detail.html", "explorer/index.html",
+        "analysis/configure.html", "reports/list.html", "reports/detail.html",
+        "history/list.html", "settings/index.html",
+    )
+    for relative in page_templates:
+        template = (template_root / relative).read_text(encoding="utf-8")
+        assert "{% extends 'base.html' %}" in template, relative
