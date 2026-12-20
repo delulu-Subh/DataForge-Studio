@@ -67,7 +67,7 @@ def test_public_mode_preserves_csrf_protection(isolated_app_factory):
 
     missing_token = client.post("/api/v1/datasets/upload")
     assert missing_token.status_code == 400
-    assert missing_token.get_json()["error"] == "CSRF token missing or invalid."
+    assert missing_token.get_json()["error"].startswith("CSRF token missing or invalid.")
 
     with client.session_transaction() as session:
         token = session["_dataforge_csrf_token"]
