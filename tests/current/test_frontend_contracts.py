@@ -223,8 +223,9 @@ def test_cinematic_homepage_contains_seven_reversible_story_scenes_and_real_link
         assert f'data-story-panel="{scene}"' in home
     for label in ("OVERVIEW", "PLATFORM", "CAPABILITIES", "WORKSPACE", "REPORTS"):
         assert label in home
-    for route in ("pages.workspace_page", "pages.datasets_page", "pages.explorer_page", "pages.reports_page", "pages.history_page", "pages.settings_page"):
+    for route in ("pages.workspace_page", "pages.datasets_page", "pages.reports_page", "pages.history_page", "pages.settings_page"):
         assert route in home
+    assert "{{ explorer_href }}" in home and "{{ analysis_href }}" in home
     for capability in ("DATA QUALITY", "MISSING VALUES", "STATISTICAL TESTING", "OUTLIER REVIEW", "HISTORICAL"):
         assert capability in home
     assert "forecast" in home.lower()
