@@ -46,10 +46,23 @@ def _dataset_record(dataset_id, filename):
         "profile": {
             "row_count": 2,
             "column_count": 1,
-            "columns": [],
-            "quality_score": 100,
+            "memory_bytes": 16,
             "missing_cells": 0,
+            "missing_percent": 0,
             "duplicate_rows": 0,
+            "duplicate_percent": 0,
+            "quality_score": 100,
+            "quality_score_method": "Test fixture heuristic",
+            "column_roles": {},
+            "columns": [{
+                "name": "value",
+                "dtype": "int64",
+                "role": "numeric",
+                "missing_count": 0,
+                "missing_percent": 0,
+                "unique_count": 2,
+                "statistics": {"mean": 1.5, "median": 1.5},
+            }],
         },
     }
 
