@@ -143,6 +143,7 @@ class JobManager:
                     progress=100,
                     stage="submission_failed",
                     error=f"Analysis worker could not be scheduled: {exc}"[:1000],
+                    finished_at=datetime.now(timezone.utc).isoformat(),
                 )
             except Exception:
                 self.app.logger.exception(

@@ -199,6 +199,7 @@ def test_executor_dispatch_failure_releases_reserved_capacity(
         if job["stage"] == "submission_failed"
     )
     assert failed["status"] == "failed"
+    assert failed["finished_at"]
     assert "executor is shutting down" in failed["error"]
     assert repository.count_active_jobs() == 1  # Only the pre-seeded queued job remains.
 
