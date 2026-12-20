@@ -83,7 +83,7 @@ class Config:
     # Supported access modes:
     # local  - loopback clients only
     # basic  - HTTPS Basic Authentication
-    # public - anonymous access; application security controls remain enabled
+    # public - no login prompt; each browser receives an owner-scoped guest workspace
     ACCESS_MODE = os.environ.get(
         "DATAFORGE_ACCESS_MODE", "local"
     ).strip().lower()
