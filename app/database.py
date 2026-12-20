@@ -130,6 +130,33 @@ def connect(path):
         conn.close()
 
 
+def ensure_public_guest(path, guest_user_id):
+    """Create a browser-session guest principal for anonymous public access.
+
+    The caller supplies a random ID kept only in Flask's signed session cookie.
+    Guest principals use a non-login auth provider and are always owner-scoped.
+    """
+    guest_user_id = str(guest_user_id or "").strip().lower()
+    token = guest_user_id.removeprefix("guest_")
+    if (
+        not guest_user_id.startswith("guest_")
+        or len(token) != 32
+        or any(character not in "0123456789abcdef" for character in token)
+    ):
+        raise ValueError("A valid random public guest identifier is required.")
+
+    digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    email = f"guest-{digest}@anonymous.dataforge.invalid"
+    with connect(path) as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO users
+               (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
+               VALUES(?,?,?,'anonymous',?,'member',1,?)""",
+            (guest_user_id, email, "Anonymous visitor", digest, now_iso()),
+        )
+    return guest_user_id
+
+
 def ensure_basic_user(path, username):
     """Create the one shared-principal owner used by legacy Basic-auth mode.
 
