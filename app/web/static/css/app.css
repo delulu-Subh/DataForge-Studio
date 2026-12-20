@@ -1891,7 +1891,7 @@ select option { background: #151210; color: var(--fg); }
 .story-process small{margin-top:4px;color:rgba(245,244,247,.46);font-size:8px;line-height:1.45}
 .story-centered{left:50%;top:50%;text-align:center;transform:translate(-50%,-50%)}
 .story-centered .story-eyebrow{justify-content:center}.story-centered .story-lede{margin-inline:auto}
-.ambrel-stage.fibre-webgl-fallback::after{position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(112deg,transparent 0 16px,rgba(231,189,100,.075) 16.5px,transparent 17.5px 27px),radial-gradient(ellipse at 82% 45%,rgba(231,189,100,.18),transparent 43%);mask-image:linear-gradient(90deg,transparent 0%,#000 38%,#000 100%);content:"";pointer-events:none}
+.ambrel-stage.fibre-webgl-fallback::after{position:absolute;inset:0;z-index:-1;background:repeating-linear-gradient(112deg,transparent 0 16px,rgba(231,189,100,.075) 16.5px,transparent 17.5px 27px),radial-gradient(ellipse at 82% 45%,rgba(231,189,100,.18),transparent 43%);mask-image:linear-gradient(90deg,transparent 0%,rgba(0,0,0,1) 38%,rgba(0,0,0,1) 100%);content:"";pointer-events:none}
 .ambrel-stage.dashboard-arrived .ambrel-scroll-cue{opacity:0}
 .showcase-section{position:relative;z-index:2;padding:clamp(76px,9vw,132px) clamp(22px,5vw,72px);border-top:1px solid rgba(247,230,196,.08);background:radial-gradient(ellipse at 93% 0%,rgba(165,110,54,.075),transparent 36%),#0e0904}
 .showcase-shell{width:min(1280px,100%);margin-inline:auto}

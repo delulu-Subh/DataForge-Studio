@@ -93,7 +93,7 @@ def test_standalone_workspace_route_renders_live_empty_states(isolated_app_facto
     assert response.status_code == 200
     html = response.get_data(as_text=True)
     assert "Workspace overview" in html
-    assert "Uploaded datasets" in html
+    assert "UPLOADED DATASETS" in html
     assert "No datasets yet" in html
     assert "No reports generated" in html
     assert "Data quality overview" in html

@@ -28,6 +28,16 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-render.txt pytest
+      - name: Set up Node.js for static JavaScript validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check JavaScript syntax
+        shell: bash
+        run: |
+          for file in app/web/static/js/*.js; do
+            node --check "$file"
+          done
       - name: Compile Python sources
         run: python -m compileall -q app run.py wsgi.py
       - name: Run active regression suite
