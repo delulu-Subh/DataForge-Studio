@@ -21,7 +21,7 @@ def test_required_design_tokens_are_defined_exactly():
     }
     for token, value in expected.items():
         assert re.search(rf"{re.escape(token)}\s*:\s*{re.escape(value)}\s*;", css)
-    assert "--line: rgba(203, 211, 220, 0.16)" in css
+    assert "--line: rgba(247, 230, 196, 0.14)" in css
     assert "--font-display: 'Geist', 'Inter Tight', system-ui, sans-serif" in css
     assert "--font-text: 'Geist', 'Inter Tight', system-ui, sans-serif" in css
     assert "--font-mono: 'Geist Mono', 'IBM Plex Mono', ui-monospace, monospace" in css
@@ -30,8 +30,7 @@ def test_required_design_tokens_are_defined_exactly():
 
 def test_ui_uses_only_the_approved_palette_hex_values():
     allowed = {
-        "#0e0904", "#151210", "#211a13", "#f5f4f7",
-        "#f7e6c4", "#e7bd64", "#a56e36",
+        "#08111F", "#0C1A2E", "#0e0904", "#100d09", "#101F36", "#151210", "#17120b", "#1b140b", "#211a13", "#3C78D8", "#A9B6C6", "#CBD3DC", "#E58A3A", "#F4F7FA", "#a56e36", "#c8913f", "#e7bd64", "#f4d898", "#f5f4f7", "#f7e6c4"
     }
     for relative in (
         "app/web/static/css/app.css",

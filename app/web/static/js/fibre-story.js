@@ -370,9 +370,9 @@
     const platform = smooth(4.55, 4.95, tau) * (1 - smooth(7.05, 7.9, tau));
     const solution = smooth(13.75, 14.18, tau) * (1 - smooth(15.7, 16.38, tau));
     const dashboard = smooth(19.25, 22.55, tau);
-    setPanel("hero", hero, "translate3d(0," + (18 * (1 - hero)) + "px,0)");
-    setPanel("platform", platform, "translate3d(0," + (28 * (1 - platform)) + "px,0)");
-    setPanel("solution", solution, "translate3d(0," + (24 * (1 - solution)) + "px,0)");
+    setPanel("hero", hero, "translate3d(0,calc(-50% + " + (18 * (1 - hero)) + "px),0)");
+    setPanel("platform", platform, "translate3d(0,calc(-50% + " + (28 * (1 - platform)) + "px),0)");
+    setPanel("solution", solution, "translate3d(-50%,calc(-50% + " + (24 * (1 - solution)) + "px),0)");
     const dashY = (1 - dashboard) * 66;
     const dashRotate = (1 - dashboard) * 48;
     const dashScale = 0.94 + dashboard * 0.06;
