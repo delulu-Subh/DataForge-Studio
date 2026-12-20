@@ -183,7 +183,6 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_ACCESS_MODE` (`local`, `basic` or `accounts`; `public` is development-only)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
-- `DATAFORGE_JOB_TIMEOUT_SECONDS` for cooperative job-stage execution deadlines
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`
 - `DATAFORGE_COOKIE_SECURE`
