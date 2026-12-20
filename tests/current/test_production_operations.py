@@ -135,16 +135,19 @@ def test_wsgi_entrypoint_accepts_individual_accounts_mode(monkeypatch):
     assert namespace["app"] == "test-application"
 
 
-def test_wsgi_entrypoint_rejects_anonymous_public_mode(monkeypatch):
+def test_wsgi_entrypoint_accepts_anonymous_public_mode(monkeypatch):
     import runpy
+    import app as app_package
 
     monkeypatch.setenv("DATAFORGE_ENV", "production")
     monkeypatch.setenv("DATAFORGE_ACCESS_MODE", "public")
     monkeypatch.setenv("DATAFORGE_TRUSTED_PROXY_COUNT", "1")
     monkeypatch.setenv("DATAFORGE_USE_PROXY_FIX", "1")
+    monkeypatch.setattr(app_package, "create_app", lambda: "public-test-application")
 
-    with pytest.raises(RuntimeError, match="basic or accounts"):
-        runpy.run_path(str(Path(__file__).resolve().parents[2] / "wsgi.py"))
+    namespace = runpy.run_path(str(Path(__file__).resolve().parents[2] / "wsgi.py"))
+
+    assert namespace["app"] == "public-test-application"
 
 
 
