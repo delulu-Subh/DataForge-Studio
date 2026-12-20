@@ -104,3 +104,20 @@ def test_production_public_mode_requires_https_and_sets_secure_guest_cookie(
     assert "WWW-Authenticate" not in secure.headers
     assert "Secure" in secure.headers["Set-Cookie"]
     assert secure.headers["Strict-Transport-Security"] == "max-age=31536000"
+
+
+def test_public_health_probes_do_not_create_guest_accounts(isolated_app_factory):
+    from app.database import connect
+
+    app = isolated_app_factory({"ACCESS_MODE": "public"})
+    client = app.test_client()
+
+    assert client.get("/health").status_code == 200
+    assert client.get("/ready").status_code == 200
+
+    with connect(app.config["DATABASE_PATH"]) as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM users WHERE auth_provider='anonymous'"
+        ).fetchone()[0]
+
+    assert count == 0
