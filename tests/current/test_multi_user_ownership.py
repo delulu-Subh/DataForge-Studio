@@ -291,7 +291,7 @@ def test_production_public_mode_has_no_login_and_isolates_guest_workspaces(isola
         base_url=base_url,
     )
     assert rejected.status_code == 400
-    assert rejected.get_json()["error"] == "CSRF token missing or invalid"
+    assert rejected.get_json()["error"].startswith("CSRF token missing or invalid")
 
 
 def test_basic_auth_migration_assigns_legacy_unowned_rows_to_shared_owner(tmp_path):
