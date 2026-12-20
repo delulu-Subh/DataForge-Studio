@@ -99,6 +99,19 @@ def test_account_login_scopes_dataset_report_and_history_routes(isolated_app_fac
     first_repo.create_dataset(_dataset_record(first_dataset, "first.csv"))
     second_repo.create_dataset(_dataset_record(second_dataset, "second.csv"))
 
+    second_job = uuid.uuid4().hex
+    job_created = datetime.now(timezone.utc).isoformat()
+    second_repo.create_job({
+        "id": second_job,
+        "dataset_id": second_dataset,
+        "status": "queued",
+        "progress": 0,
+        "stage": "queued",
+        "config": {"analysis_mode": "automatic"},
+        "created_at": job_created,
+        "updated_at": job_created,
+    })
+
     first_run = uuid.uuid4().hex
     second_run = uuid.uuid4().hex
     now = datetime.now(timezone.utc).isoformat()
@@ -133,6 +146,15 @@ def test_account_login_scopes_dataset_report_and_history_routes(isolated_app_fac
     assert [item["id"] for item in listed.get_json()["datasets"]] == [first_dataset]
     assert client.get(f"/datasets/{first_dataset}").status_code == 200
     assert client.get(f"/datasets/{second_dataset}").status_code == 404
+    assert client.get(f"/api/v1/jobs/{second_job}").status_code == 404
+    assert client.post(
+        f"/api/v1/jobs/{second_job}/cancel",
+        headers=_csrf(client),
+    ).status_code == 404
+    assert client.post(
+        f"/api/v1/jobs/{second_job}/retry",
+        headers=_csrf(client),
+    ).status_code == 404
     assert client.delete(
         f"/api/v1/datasets/{second_dataset}",
         headers=_csrf(client),
@@ -338,3 +360,18 @@ def test_switching_to_basic_mode_collapses_accounts_into_one_shared_owner(tmp_pa
 
     assert Repository(database_path, owner_id=shared_owner).get_dataset(record["id"]) is not None
     assert Repository(database_path, owner_id=account_owner).get_dataset(record["id"]) is None
+
+
+
+def test_production_account_mode_rejects_plain_http(isolated_app_factory):
+    app = isolated_app_factory()
+    app.config["ACCESS_MODE"] = "accounts"
+    app.config["ENVIRONMENT"] = "production"
+    client = app.test_client()
+
+    insecure = client.get("/login", base_url="http://dataforge.example.test")
+    secure = client.get("/login", base_url="https://dataforge.example.test")
+
+    assert insecure.status_code == 400
+    assert b"HTTPS is required" in insecure.data
+    assert secure.status_code == 200

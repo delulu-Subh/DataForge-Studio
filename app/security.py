@@ -1,10 +1,9 @@
 
 """Application-wide access boundaries, CSRF validation and security headers.
 
-DataForge supports three access modes:
-- local: loopback clients only.
-- basic: HTTPS HTTP Basic Authentication.
-- public: anonymous access with application security controls retained.
+DataForge supports loopback-only local mode, shared HTTPS Basic authentication,
+and individual HTTPS account sessions. Anonymous public access is development-only
+and rejected by the production entry point.
 """
 from __future__ import annotations
 
@@ -162,6 +161,20 @@ def init_security(app: Any) -> None:
                 g.dataforge_user = dict(row)
 
         elif access_mode == "accounts":
+            healthcheck_auth_exempt = (
+                current_app.config.get("HEALTHCHECK_AUTH_EXEMPT", False) is True
+                and request.method == "GET"
+                and request.path == "/ready"
+            )
+            production_environment = str(
+                current_app.config.get("ENVIRONMENT", "development")
+            ).strip().lower() in {"production", "prod"}
+            if production_environment and not request.is_secure and not healthcheck_auth_exempt:
+                return make_response(
+                    "HTTPS is required when ACCESS_MODE=accounts.",
+                    400,
+                )
+
             exempt = (
                 request.path == "/login"
                 or request.path.startswith("/static/")
