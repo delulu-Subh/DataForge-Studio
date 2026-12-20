@@ -668,7 +668,17 @@ def download_report(run_id,kind):
             mimetype="text/html",
             headers={"Content-Disposition": f'inline; filename="dataforge-report-{run_id}.html"'},
         )
-    return send_file(path,as_attachment=True,download_name=f"dataforge-report-{run_id}.{kind}")
+    attachment_mime_types = {
+        "pdf": "application/pdf",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "json": "application/json",
+    }
+    return send_file(
+        path,
+        mimetype=attachment_mime_types[kind],
+        as_attachment=True,
+        download_name=f"dataforge-report-{run_id}.{kind}",
+    )
 
 @api.delete("/history/<run_id>")
 def delete_analysis_run(run_id):
