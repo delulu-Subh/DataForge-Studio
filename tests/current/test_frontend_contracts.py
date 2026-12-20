@@ -267,3 +267,17 @@ def test_all_operational_templates_inherit_the_same_visual_shell():
     for relative in page_templates:
         template = (template_root / relative).read_text(encoding="utf-8")
         assert "{% extends 'base.html' %}" in template, relative
+
+
+
+def test_analysis_configuration_exposes_cancel_and_retry_job_controls():
+    template = (ROOT / "app/web/templates/analysis/configure.html").read_text(encoding="utf-8")
+    script = (ROOT / "app/web/static/js/analysis.js").read_text(encoding="utf-8")
+
+    assert 'id="cancel-analysis"' in template
+    assert 'id="retry-analysis"' in template
+    assert 'id="analysis-status"' in template
+    assert "/api/v1/jobs/${activeJobId}/cancel" in script
+    assert "/api/v1/jobs/${activeJobId}/retry" in script
+    assert "job.cancel_requested" in script
+    assert "timed_out" in script
