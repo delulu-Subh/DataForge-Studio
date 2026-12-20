@@ -89,7 +89,7 @@
           <div class="forge-items">
             {% for d in datasets %}
             <a class="forge-item" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}">
-              <span class="forge-file-mark">CSV</span>
+              <span class="forge-file-mark">{{ d.extension|upper }}</span>
               <span class="forge-item-copy"><strong>{{ d.filename }}</strong><small>{{ d.row_count|number_format }} rows <b>·</b> {{ d.column_count }} columns</small></span>
               <span class="forge-item-arrow">↗</span>
             </a>

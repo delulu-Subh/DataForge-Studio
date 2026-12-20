@@ -191,7 +191,7 @@ def test_ambrel_overview_is_scroll_driven_and_keeps_real_workspace_content():
     assert 'id="fibre-canvas"' in home
     assert 'data-story-panel="dashboard"' in home
     assert "{{ dataset_count }}" in home and "{{ report_count }}" in home
-    assert "d.filename" in home and "r.title" in home
+    assert "d.filename" in home and "d.extension|upper" in home and "r.title" in home
     assert "url_for('pages.dataset_page'" in home
     assert "url_for('pages.report_page'" in home
     assert "getContext(" in script and '"webgl2"' in script
