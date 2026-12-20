@@ -33,6 +33,9 @@ class Config:
         os.environ.get("DATAFORGE_INSTANCE_DIR", str(BASE_DIR / "instance"))
     ).expanduser()
 
+    PERSISTENT_STORAGE_ROOT = os.environ.get("DATAFORGE_PERSISTENT_STORAGE_ROOT")
+    REQUIRE_PERSISTENT_STORAGE = _env_bool("DATAFORGE_REQUIRE_PERSISTENT_STORAGE", False)
+
     ENVIRONMENT = os.environ.get(
         "DATAFORGE_ENV", "development"
     ).strip().lower()
@@ -71,6 +74,7 @@ class Config:
 
     JOB_WORKERS = _env_int("DATAFORGE_JOB_WORKERS", 2)
     MAX_ACTIVE_JOBS = _env_int("DATAFORGE_MAX_ACTIVE_JOBS", 4)
+    JOB_TIMEOUT_SECONDS = _env_int("DATAFORGE_JOB_TIMEOUT_SECONDS", 900)
 
     HOST = os.environ.get("DATAFORGE_HOST", "127.0.0.1")
     PORT = _env_int("DATAFORGE_PORT", 5000)
@@ -98,6 +102,9 @@ class Config:
         "DATAFORGE_TRUSTED_PROXY_COUNT", 0
     )
     USE_PROXY_FIX = _env_bool("DATAFORGE_USE_PROXY_FIX", True)
+    PROXY_TRUSTED_BY_WAITRESS = _env_bool(
+        "DATAFORGE_PROXY_TRUSTED_BY_WAITRESS", False
+    )
 
     CSRF_ENABLED = _env_bool("DATAFORGE_CSRF_ENABLED", True)
 
@@ -106,6 +113,8 @@ class Config:
     )
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_PERMANENT = True
+    PERMANENT_SESSION_LIFETIME = 8 * 60 * 60
     REMEMBER_COOKIE_HTTPONLY = True
 
     ALLOWED_EXTENSIONS = {

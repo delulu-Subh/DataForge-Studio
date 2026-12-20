@@ -15,7 +15,7 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from .config import Config
-from .database import init_db, mark_interrupted_jobs
+from .database import init_db, mark_interrupted_jobs, ensure_basic_user, connect
 from .jobs import JobManager
 from .observability import configure_observability
 from .security import init_security
@@ -62,9 +62,9 @@ def _validate_runtime_configuration(app: Flask) -> None:
     ).strip().lower()
     app.config["ACCESS_MODE"] = access_mode
 
-    if access_mode not in {"local", "basic", "public"}:
+    if access_mode not in {"local", "basic", "accounts", "public"}:
         raise RuntimeError(
-            "DATAFORGE_ACCESS_MODE must be 'local', 'basic', or 'public'."
+            "DATAFORGE_ACCESS_MODE must be 'local', 'basic', 'accounts', or 'public'."
         )
 
     if access_mode == "basic":
@@ -113,9 +113,11 @@ def _validate_runtime_configuration(app: Flask) -> None:
         if app.config.get("DEBUG", False):
             raise RuntimeError("DEBUG must be disabled in production.")
 
-        if access_mode not in {"basic", "public"}:
+        if access_mode not in {"basic", "accounts"}:
             raise RuntimeError(
-                "Production requires DATAFORGE_ACCESS_MODE=basic or public."
+                "Production requires DATAFORGE_ACCESS_MODE=basic or accounts. "
+                "Anonymous public mode is disabled until a separate read-only demo "
+                "and ownership boundary are implemented."
             )
 
         if int(app.config.get("TRUSTED_PROXY_COUNT", 0)) < 1:
@@ -123,9 +125,14 @@ def _validate_runtime_configuration(app: Flask) -> None:
                 "Production requires DATAFORGE_TRUSTED_PROXY_COUNT >= 1."
             )
 
-        if not app.config.get("USE_PROXY_FIX", True):
+        use_proxy_fix = bool(app.config.get("USE_PROXY_FIX", True))
+        waitress_owns_proxy_trust = bool(
+            app.config.get("PROXY_TRUSTED_BY_WAITRESS", False)
+        )
+        if use_proxy_fix == waitress_owns_proxy_trust:
             raise RuntimeError(
-                "Production requires DATAFORGE_USE_PROXY_FIX=1."
+                "Production requires exactly one trusted-proxy handler: "
+                "Werkzeug ProxyFix or Waitress trusted-proxy handling."
             )
 
         if not app.config.get("CSRF_ENABLED", True):
@@ -145,11 +152,46 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_ACTIVE_JOBS", 0)) <= 0:
         raise RuntimeError("MAX_ACTIVE_JOBS must be a positive integer.")
 
+    if int(app.config.get("JOB_TIMEOUT_SECONDS", 900)) <= 0:
+        raise RuntimeError("JOB_TIMEOUT_SECONDS must be a positive integer.")
+
+    if app.config.get("REQUIRE_PERSISTENT_STORAGE") and not app.config.get("PERSISTENT_STORAGE_ROOT"):
+        raise RuntimeError(
+            "DATAFORGE_PERSISTENT_STORAGE_ROOT is required when "
+            "DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1."
+        )
+
 
 def _prepare_storage(app: Flask) -> None:
     base_dir = Path(
         app.config.get("BASE_DIR", Path.cwd())
     ).expanduser().resolve()
+    persistent_root: Path | None = None
+
+    if app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+        import os
+
+        persistent_root = Path(app.config["PERSISTENT_STORAGE_ROOT"]).expanduser()
+        if not persistent_root.is_absolute():
+            persistent_root = base_dir / persistent_root
+        persistent_root = persistent_root.resolve()
+        instance_candidate = Path(app.config["INSTANCE_DIR"]).expanduser()
+        if not instance_candidate.is_absolute():
+            instance_candidate = base_dir / instance_candidate
+        instance_candidate = instance_candidate.resolve()
+        if not instance_candidate.is_relative_to(persistent_root):
+            raise RuntimeError(
+                "DATAFORGE_INSTANCE_DIR must be located underneath "
+                "DATAFORGE_PERSISTENT_STORAGE_ROOT."
+            )
+        # Render sets RENDER=true in its runtime. Do not start a production
+        # instance on an ordinary ephemeral directory when the disk is required.
+        if not os.path.ismount(str(persistent_root)):
+            raise RuntimeError(
+                "The required persistent storage mount is not attached. "
+                "Refusing to start with ephemeral application data storage."
+            )
+        app.config["PERSISTENT_STORAGE_ROOT"] = str(persistent_root)
 
     for key in _STORAGE_FOLDER_KEYS:
         configured = app.config.get(key)
@@ -162,18 +204,27 @@ def _prepare_storage(app: Flask) -> None:
         if not path.is_absolute():
             path = base_dir / path
 
-        path.mkdir(parents=True, exist_ok=True)
-        app.config[key] = str(path.resolve())
+        resolved_path = path.resolve()
+        if persistent_root and not resolved_path.is_relative_to(persistent_root):
+            raise RuntimeError(
+                f"{key} must be located underneath "
+                "DATAFORGE_PERSISTENT_STORAGE_ROOT when persistent storage is required."
+            )
+        resolved_path.mkdir(parents=True, exist_ok=True)
+        app.config[key] = str(resolved_path)
 
-    database_path = Path(
-        app.config["DATABASE_PATH"]
-    ).expanduser()
-
+    database_path = Path(app.config["DATABASE_PATH"]).expanduser()
     if not database_path.is_absolute():
         database_path = base_dir / database_path
 
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    app.config["DATABASE_PATH"] = str(database_path.resolve())
+    resolved_database_path = database_path.resolve()
+    if persistent_root and not resolved_database_path.is_relative_to(persistent_root):
+        raise RuntimeError(
+            "DATABASE_PATH must be located underneath "
+            "DATAFORGE_PERSISTENT_STORAGE_ROOT when persistent storage is required."
+        )
+    resolved_database_path.parent.mkdir(parents=True, exist_ok=True)
+    app.config["DATABASE_PATH"] = str(resolved_database_path)
 
 
 def _configure_trusted_proxy(app: Flask) -> None:
@@ -230,8 +281,29 @@ def create_app(test_config: Any = None) -> Flask:
     _configure_trusted_proxy(app)
 
     init_db(app.config["DATABASE_PATH"])
+    access_mode = str(app.config.get("ACCESS_MODE", "local")).strip().lower()
+    if access_mode == "basic":
+        ensure_basic_user(
+            app.config["DATABASE_PATH"],
+            app.config.get("ACCESS_USERNAME", "dataforge"),
+        )
+    elif access_mode == "accounts":
+        with connect(app.config["DATABASE_PATH"]) as connection:
+            admin_count = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin' AND is_active=1"
+            ).fetchone()[0]
+        if admin_count < 1:
+            raise RuntimeError(
+                "DATAFORGE_ACCESS_MODE=accounts requires at least one active admin. "
+                "Provision one with ops/create_dataforge_user.py --role admin."
+            )
+
     mark_interrupted_jobs(app.config["DATABASE_PATH"])
-    app.extensions["dataforge_jobs"] = JobManager(app)
+    job_manager = JobManager(app)
+    app.extensions["dataforge_jobs"] = job_manager
+    recovered_jobs = job_manager.recover_queued_jobs()
+    if recovered_jobs:
+        app.logger.info("Redispatched %s durable queued analysis job(s) after startup.", recovered_jobs)
 
     app.add_template_filter(
         lambda value: f"{int(value):,}" if value is not None else "—",
@@ -306,6 +378,22 @@ def create_app(test_config: Any = None) -> Flask:
             Path(app.config[key])
             for key in _STORAGE_FOLDER_KEYS
         ]
+        if app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+            import os
+            persistent_root = Path(app.config["PERSISTENT_STORAGE_ROOT"])
+            if not persistent_root.is_dir() or (
+                os.environ.get("RENDER") and not os.path.ismount(str(persistent_root))
+            ):
+                app.logger.warning("Readiness persistent-storage mount probe failed.")
+                return jsonify({
+                    "status": "not_ready",
+                    "checks": {
+                        "storage": "failed",
+                        "persistent_storage": "failed",
+                        "database": "not_checked",
+                    },
+                }), 503
+
         paths.append(Path(app.config["DATABASE_PATH"]).parent)
 
         try:
@@ -375,6 +463,7 @@ def create_app(test_config: Any = None) -> Flask:
                 "status": "ready",
                 "checks": {
                     "storage": "ok",
+                    **({"persistent_storage": "ok"} if app.config.get("REQUIRE_PERSISTENT_STORAGE") else {}),
                     "database": "ok",
                 },
             }

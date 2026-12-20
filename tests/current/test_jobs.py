@@ -199,5 +199,87 @@ def test_executor_dispatch_failure_releases_reserved_capacity(
         if job["stage"] == "submission_failed"
     )
     assert failed["status"] == "failed"
+    assert failed["finished_at"]
     assert "executor is shutting down" in failed["error"]
     assert repository.count_active_jobs() == 1  # Only the pre-seeded queued job remains.
+
+
+
+def test_execution_timeout_is_detected_at_a_job_checkpoint(
+    isolated_app_factory,
+):
+    from datetime import datetime, timedelta, timezone
+    from app.jobs import JobStopped
+
+    app = isolated_app_factory({"JOB_TIMEOUT_SECONDS": 1})
+    repository = _seed_dataset_and_job(app, dataset_id="dataset-timeout", job_id="job-timeout")
+    old = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+    repository.update_job(
+        "job-timeout",
+        status="running",
+        started_at=old,
+        stage="profiling_and_analysis",
+    )
+    manager = app.extensions["dataforge_jobs"]
+    with pytest.raises(JobStopped) as error:
+        manager._check_job_control(repository, "job-timeout")
+    assert error.value.status == "timed_out"
+    assert "execution limit" in str(error.value)
+
+
+def test_running_job_cancellation_is_cooperative_and_sets_request_flag(
+    isolated_app_factory,
+):
+    app = isolated_app_factory()
+    repository = _seed_dataset_and_job(
+        app, dataset_id="dataset-cancel", job_id="job-cancel"
+    )
+    repository.update_job(
+        "job-cancel",
+        status="running",
+        started_at=datetime.now(timezone.utc).isoformat(),
+        stage="profiling_and_analysis",
+    )
+    assert repository.request_job_cancel("job-cancel") == "cancelling"
+    job = repository.get_job("job-cancel")
+    assert job["status"] == "running"
+    assert job["cancel_requested"] == 1
+    with pytest.raises(__import__("app.jobs", fromlist=["JobStopped"]).JobStopped) as error:
+        app.extensions["dataforge_jobs"]._check_job_control(repository, "job-cancel")
+    assert error.value.status == "cancelled"
+
+
+
+def test_job_manager_redispatches_sqlite_queued_work_after_restart(
+    isolated_app_factory,
+):
+    app = isolated_app_factory()
+    repository = _seed_dataset_and_job(
+        app, dataset_id="dataset-recovery", job_id="job-recovery"
+    )
+    manager = app.extensions["dataforge_jobs"]
+
+    class RecordingExecutor:
+        def __init__(self):
+            self.submissions = []
+
+        def submit(self, *args):
+            self.submissions.append(args)
+            return object()
+
+        def shutdown(self, wait=True, cancel_futures=False):
+            return None
+
+    executor = RecordingExecutor()
+    manager.executor = executor
+
+    recovered = manager.recover_queued_jobs()
+
+    assert recovered == 1
+    assert len(executor.submissions) == 1
+    function, job_id, dataset_id, config = executor.submissions[0]
+    assert function == manager._execute_analysis
+    assert job_id == "job-recovery"
+    assert dataset_id == "dataset-recovery"
+    assert config == {"analysis_mode": "automatic"}
+    assert repository.get_job("job-recovery")["status"] == "queued"

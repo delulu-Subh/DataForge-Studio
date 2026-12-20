@@ -55,6 +55,7 @@ REQUIRED_FILES = (
     "app/analysis/engine.py",
     "app/web.py",
     "app/web/templates/base.html",
+    "app/web/templates/auth/login.html",
     "app/web/static/js/charts.js",
     "scripts/build_release.py",
     "scripts/release_audit.py",
@@ -65,6 +66,7 @@ REQUIRED_FILES = (
     "scripts/run_security_audit.ps1",
     "scripts/visual_audit.py",
     "ops/backup_dataforge.ps1",
+    "ops/create_dataforge_user.py",
     "ops/restore_dataforge.ps1",
     "ops/restore_archive_validation.ps1",
     "scripts/test_restore_archive_validation.ps1",
@@ -81,6 +83,8 @@ REQUIRED_FILES = (
     "tests/current/test_frontend_contracts.py",
     "tests/current/test_web_integration.py",
     "tests/current/test_security_controls.py",
+    "tests/current/test_multi_user_ownership.py",
+    "docs/PREMIUM_EXPERIENCE.md",
 )
 
 RELEASE_MARKER_PATTERN = re.compile(

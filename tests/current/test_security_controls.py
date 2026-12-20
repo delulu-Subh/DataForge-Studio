@@ -407,7 +407,34 @@ def test_standalone_html_report_inline_blocks_receive_response_nonce(isolated_ap
     import re
 
     app = _test_app(isolated_app_factory)
+    from datetime import datetime, timezone
+    from app.repositories import Repository
+
     run_id = "f" * 32
+    dataset_id = "e" * 32
+    created_at = datetime.now(timezone.utc).isoformat()
+    repository = Repository(app.config["DATABASE_PATH"])
+    repository.create_dataset({
+        "id": dataset_id,
+        "filename": "nonce-test.csv",
+        "stored_name": "nonce-test.csv",
+        "extension": "csv",
+        "file_size": 8,
+        "sha256": "nonce-test-digest",
+        "row_count": 1,
+        "column_count": 1,
+        "created_at": created_at,
+        "profile": {"row_count": 1, "column_count": 1, "columns": []},
+    })
+    repository.save_run({
+        "id": run_id,
+        "dataset_id": dataset_id,
+        "job_id": None,
+        "analysis_mode": "automatic",
+        "config": {},
+        "result": {"summary": {}},
+        "created_at": created_at,
+    })
     report_dir = Path(app.config["REPORT_FOLDER"]) / run_id
     report_dir.mkdir(parents=True, exist_ok=True)
     (report_dir / "report.html").write_text(

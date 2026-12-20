@@ -2,9 +2,11 @@ import json
 import uuid
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from flask import Blueprint, current_app, jsonify, request, render_template, redirect, url_for, send_file, abort, Response
+import hashlib
+from flask import Blueprint, current_app, g, session, jsonify, request, render_template, redirect, url_for, send_file, abort, Response, flash
+from werkzeug.security import check_password_hash
 from .repositories import ActiveJobLimitReached, Repository
 from .jobs import JobDispatchError
 from .database import connect
@@ -34,7 +36,12 @@ def protect_state_changing_requests():
     return None
 
 
-def repo(): return Repository(current_app.config["DATABASE_PATH"])
+def repo():
+    """Return the request-scoped repository for the authenticated principal."""
+    return Repository(
+        current_app.config["DATABASE_PATH"],
+        owner_id=getattr(g, "dataforge_user_id", None),
+    )
 
 
 def _nonce_standalone_report_blocks(document):
@@ -102,6 +109,134 @@ def _workspace_context():
         "report_count": repo().count_reports(),
         "runs": repo().list_runs(limit=5),
     }
+
+
+def _login_bucket(email):
+    material = f"{(request.remote_addr or 'unknown')}\\0{email.strip().lower()}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _login_locked(bucket_hash):
+    now = datetime.now(timezone.utc)
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failures,window_started_at,locked_until "
+            "FROM auth_login_throttles WHERE bucket_hash=?",
+            (bucket_hash,),
+        ).fetchone()
+        if not row:
+            return False
+        if row["locked_until"]:
+            locked_until = datetime.fromisoformat(row["locked_until"])
+            if locked_until > now:
+                return True
+        window_start = datetime.fromisoformat(row["window_started_at"])
+        if now - window_start > timedelta(minutes=15):
+            connection.execute(
+                "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
+                (bucket_hash,),
+            )
+            return False
+        return int(row["failures"]) >= 8
+
+
+def _record_login_failure(bucket_hash):
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failures,window_started_at FROM auth_login_throttles "
+            "WHERE bucket_hash=?",
+            (bucket_hash,),
+        ).fetchone()
+        if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=15):
+            failures = 1
+            connection.execute(
+                """INSERT INTO auth_login_throttles
+                   (bucket_hash,failures,window_started_at,locked_until)
+                   VALUES(?,?,?,NULL)
+                   ON CONFLICT(bucket_hash) DO UPDATE SET
+                     failures=excluded.failures,
+                     window_started_at=excluded.window_started_at,
+                     locked_until=NULL""",
+                (bucket_hash, failures, now_text),
+            )
+        else:
+            failures = int(row["failures"]) + 1
+            locked_until = (now + timedelta(minutes=15)).isoformat() if failures >= 8 else None
+            connection.execute(
+                """UPDATE auth_login_throttles
+                   SET failures=?,locked_until=? WHERE bucket_hash=?""",
+                (failures, locked_until, bucket_hash),
+            )
+
+
+@pages.get("/login")
+def login():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    return render_template("auth/login.html")
+
+
+@pages.post("/login")
+def login_submit():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    email = str(request.form.get("email", "")).strip().lower()
+    password = request.form.get("password", "")
+    bucket = _login_bucket(email)
+    if _login_locked(bucket):
+        return render_template(
+            "auth/login.html",
+            login_error="Too many unsuccessful attempts. Try again in 15 minutes.",
+        ), 429
+
+    # End the read transaction before recording a failed attempt. SQLite's
+    # rollback journal cannot safely commit a nested writer while this cursor's
+    # connection still holds its read transaction.
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        user = connection.execute(
+            """SELECT id,email,display_name,password_hash,role,session_version
+               FROM users WHERE email=? AND is_active=1 AND auth_provider='password'""",
+            (email,),
+        ).fetchone()
+        valid = bool(
+            user
+            and isinstance(user["password_hash"], str)
+            and check_password_hash(user["password_hash"], password)
+        )
+        if valid:
+            connection.execute(
+                "UPDATE users SET last_login_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), user["id"]),
+            )
+            connection.execute(
+                "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
+                (bucket,),
+            )
+
+    if not valid:
+        _record_login_failure(bucket)
+        return render_template(
+            "auth/login.html",
+            login_error="Email or password is incorrect.",
+        ), 401
+
+    session.clear()
+    session.permanent = True
+    session["_dataforge_user_id"] = user["id"]
+    session["_dataforge_session_version"] = user["session_version"]
+    return redirect(url_for("pages.workspace_page"))
+
+
+@pages.post("/logout")
+def logout():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    session.clear()
+    return redirect(url_for("pages.login"))
 
 
 @pages.get("/")
@@ -427,6 +562,56 @@ def start_analysis():
         }), 503
     return jsonify({"job_id":job["id"],"status":"queued","status_url":url_for("api.get_job",job_id=job["id"])}),202
 
+@api.post("/jobs/<job_id>/cancel")
+def cancel_job(job_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        abort(404)
+    repository = repo()
+    job = repository.get_job(job_id)
+    if not job:
+        return jsonify({"error": "job_not_found"}), 404
+    outcome = repository.request_job_cancel(job_id)
+    if outcome is None:
+        return jsonify({"error": "job_not_found"}), 404
+    if outcome not in {"cancelled", "cancelling"}:
+        return jsonify({
+            "error": "job_not_cancellable",
+            "message": f"The job is already {outcome}.",
+            "status": outcome,
+        }), 409
+    return jsonify({"job_id": job_id, "status": outcome}), 202
+
+
+@api.post("/jobs/<job_id>/retry")
+def retry_job(job_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        abort(404)
+    repository = repo()
+    previous = repository.get_job(job_id)
+    if not previous:
+        return jsonify({"error": "job_not_found"}), 404
+    if previous["status"] not in {"failed", "cancelled", "timed_out"}:
+        return jsonify({
+            "error": "job_not_retryable",
+            "message": "Only failed, cancelled or timed-out jobs can be resubmitted.",
+        }), 409
+    if not repository.get_dataset(previous["dataset_id"]):
+        return jsonify({"error": "dataset_not_found"}), 404
+    try:
+        new_job = current_app.extensions["dataforge_jobs"].submit_analysis(
+            previous["dataset_id"], previous["config"]
+        )
+    except ActiveJobLimitReached as exc:
+        return jsonify({
+            "error": "too_many_active_jobs",
+            "message": str(exc),
+            "limit": exc.limit,
+        }), 429
+    except JobDispatchError as exc:
+        return jsonify({"error": "job_dispatch_failed", "message": str(exc)}), 503
+    return jsonify({"job_id": new_job["id"], "status": "queued", "retry_of": job_id}), 202
+
+
 @api.get("/jobs/<job_id>")
 def get_job(job_id):
     job=repo().get_job(job_id)
@@ -436,10 +621,13 @@ def get_job(job_id):
             # Reuse the database context manager so both transaction handling
             # and connection closure are guaranteed on every path.
             with connect(current_app.config["DATABASE_PATH"]) as conn:
-                row = conn.execute(
-                    "SELECT id FROM analysis_runs WHERE job_id=?",
-                    (job_id,),
-                ).fetchone()
+                owner_id = getattr(g, "dataforge_user_id", None)
+                sql = "SELECT id FROM analysis_runs WHERE job_id=?"
+                params = [job_id]
+                if owner_id is not None:
+                    sql += " AND owner_id=?"
+                    params.append(owner_id)
+                row = conn.execute(sql, params).fetchone()
                 if row:
                     job["run_id"] = row[0]
     return jsonify({"job":job})
@@ -458,9 +646,12 @@ def get_report(run_id):
 @api.get("/reports/<run_id>/download/<kind>")
 def download_report(run_id,kind):
     if not re.fullmatch(r"[0-9a-f]{32}", run_id): abort(404)
+    # Enforce owner authorization before touching any report artifact path.
+    # CSV exports read the run from the repository; PDF/XLSX/HTML/JSON are
+    # filesystem-backed and must not rely on an unguessable run ID as access control.
+    run = repo().get_run(run_id)
+    if not run: abort(404)
     if kind in {"findings-csv","group-analysis-csv","statistical-tests-csv","correlations-csv","numeric-summary-csv","categorical-summary-csv","outliers-csv","historical-analysis-csv","data-quality-csv"}:
-        run=repo().get_run(run_id)
-        if not run: abort(404)
         from .exports import export_result_csv
         payload=export_result_csv(run["result"],kind)
         return Response(payload,mimetype="text/csv",headers={"Content-Disposition":f"attachment; filename=dataforge-{kind}-{run_id[:8]}.csv"})
@@ -477,7 +668,17 @@ def download_report(run_id,kind):
             mimetype="text/html",
             headers={"Content-Disposition": f'inline; filename="dataforge-report-{run_id}.html"'},
         )
-    return send_file(path,as_attachment=True,download_name=f"dataforge-report-{run_id}.{kind}")
+    attachment_mime_types = {
+        "pdf": "application/pdf",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "json": "application/json",
+    }
+    return send_file(
+        path,
+        mimetype=attachment_mime_types[kind],
+        as_attachment=True,
+        download_name=f"dataforge-report-{run_id}.{kind}",
+    )
 
 @api.delete("/history/<run_id>")
 def delete_analysis_run(run_id):

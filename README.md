@@ -176,19 +176,31 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_MAX_ROWS`
 - `DATAFORGE_JOB_WORKERS`
 - `DATAFORGE_MAX_ACTIVE_JOBS`
+- `DATAFORGE_JOB_TIMEOUT_SECONDS` (cooperative deadline checked between analysis stages)
 - `DATAFORGE_HOST`
 - `DATAFORGE_PORT`
 - `DATAFORGE_DEBUG`
-- `DATAFORGE_ACCESS_MODE` (`local` or `basic`)
-- `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD`
+- `DATAFORGE_ACCESS_MODE` (`local`, `basic` or `accounts`; `public` is development-only)
+- `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
+- `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`
 - `DATAFORGE_COOKIE_SECURE`
 
-The default `local` access mode accepts loopback connections only. For a
-network-facing production deployment, use `DATAFORGE_ENV=production`, a strong
-secret key, `DATAFORGE_ACCESS_MODE=basic`, a strong access password, secure
-session cookies and a trusted HTTPS reverse proxy. Follow `README_PRODUCTION.md`;
+The default `local` access mode accepts loopback connections only. Production
+supports `basic` (one shared workspace) or `accounts` (individual users with
+owner-scoped datasets, jobs, runs and reports). Anonymous `public` mode is
+rejected by production startup. To enable individual accounts, provision an
+administrator and claim legacy shared-workspace data using:
+
+```powershell
+python ops/create_dataforge_user.py --email admin@example.com --name "Workspace Admin" --role admin --claim-legacy
+```
+
+The command prompts for the password interactively. After provisioning,
+set `DATAFORGE_ACCESS_MODE=accounts` and redeploy. Additional accounts can be
+provisioned with `--role member`; public self-registration is disabled.
+Follow `README_PRODUCTION.md`;
 do not expose the Flask development server or Waitress listener directly to the
 network.
 

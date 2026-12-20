@@ -15,10 +15,10 @@ def main() -> int:
         raise SystemExit("Set DATAFORGE_ENV=production before starting Waitress.")
 
     access_mode = os.environ.get("DATAFORGE_ACCESS_MODE", "local").strip().lower()
-    if access_mode != "basic":
+    if access_mode not in {"basic", "accounts"}:
         raise SystemExit(
-            "Production Waitress mode requires DATAFORGE_ACCESS_MODE=basic. "
-            "Use HTTPS at a reverse proxy and set a strong DATAFORGE_ACCESS_PASSWORD."
+            "Production Waitress mode requires DATAFORGE_ACCESS_MODE=basic or accounts. "
+            "Use HTTPS at a reverse proxy and provision an admin before accounts mode."
         )
 
     try:
@@ -42,10 +42,13 @@ def main() -> int:
     # the generic Werkzeug ProxyFix layer to avoid interpreting those headers
     # twice. Other WSGI servers can retain the app-level ProxyFix default.
     os.environ["DATAFORGE_USE_PROXY_FIX"] = "0"
+    os.environ["DATAFORGE_PROXY_TRUSTED_BY_WAITRESS"] = "1"
 
-    # Import only after environment guards so a misconfigured WSGI app cannot
-    # silently fall back to development settings.
-    from wsgi import app
+    # Waitress owns the forwarded-header trust boundary in this topology.
+    # Do not import wsgi.py: that entry point intentionally requires the
+    # Werkzeug ProxyFix layer used by Gunicorn and other generic WSGI servers.
+    from app import create_app
+    app = create_app()
 
     port = int(os.environ.get("DATAFORGE_PORT", "8080"))
     threads = max(2, min(32, int(os.environ.get("DATAFORGE_WAITRESS_THREADS", "8"))))

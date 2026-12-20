@@ -155,3 +155,53 @@ at `/var/data`. It is intentionally separate from the Windows Waitress/Caddy
 topology above. Review the paid `0.5c-512mb` plan and disk size before creating
 resources. Keep the service at one instance while SQLite and filesystem storage
 remain in use.
+
+
+## 8. Individual-account mode and ownership
+
+The existing `basic` mode remains one shared authenticated workspace. It is
+not individual-user isolation. For private user workspaces, provision the first
+admin from a trusted shell with access to the persistent database:
+
+```powershell
+python ops/create_dataforge_user.py --email admin@example.com --name "Workspace Admin" --role admin --claim-legacy
+python ops/create_dataforge_user.py --email analyst@example.com --name "Analyst" --role member
+```
+
+The tool prompts for passwords interactively. Do not supply passwords as
+arguments, environment values, or logs. The first account must be an admin.
+`--claim-legacy` assigns unowned and old Basic-auth records to that admin and
+disables the shared Basic principals. Take a recoverable database/files backup
+before doing this operation. After the admin is provisioned, change
+`DATAFORGE_ACCESS_MODE=accounts` and redeploy. Account mode requires an active
+admin; startup fails closed otherwise. Public registration is disabled.
+
+In accounts mode, each request receives an active principal, and repository
+operations for datasets, jobs, analysis runs and reports are owner-scoped.
+Session versions permit revocation. Login attempts are throttled. The
+compatibility Basic-auth mode creates one shared principal and must not be
+represented as multiple isolated users.
+
+## 9. Job lifecycle and execution limits
+
+Jobs expose `queued`, `running`, `completed`, `failed`, `cancelled`,
+`timed_out` and `interrupted` terminal outcomes. Queued jobs can be cancelled
+immediately. Running cancellation and the configured
+`DATAFORGE_JOB_TIMEOUT_SECONDS` are cooperative: a Python thread is checked
+between processing/report stages and cannot be forcibly interrupted during a
+single long-running calculation. After a restart, jobs that were still `queued` are redispatched from their
+SQLite-persisted dataset/configuration records. Jobs that had entered
+`running` are marked `failed/interrupted`, recorded with a finish time and
+may be resubmitted from their saved configuration. A retry creates a new job;
+it does not reuse the old job identifier. This recovery model relies on the
+single-instance persistent SQLite database; it is not a distributed queue.
+
+## 10. Render persistent storage requirement
+
+The production Blueprint expects a paid single-instance Render service with
+the persistent disk mounted at `/var/data`. The application sets its instance
+root to `/var/data/instance`, and `/ready` checks that the mount is present
+and writable. With `DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1`, the service
+refuses to start on Render if the volume is absent. Do not deploy that setting
+on a Free service; first upgrade/attach the persistent disk and migrate any
+existing files before switching over.

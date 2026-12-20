@@ -25,6 +25,12 @@ services:
       - key: DATAFORGE_INSTANCE_DIR
         value: /var/data/instance
 
+      # Fail closed when the persistent disk is not attached.
+      - key: DATAFORGE_PERSISTENT_STORAGE_ROOT
+        value: /var/data
+      - key: DATAFORGE_REQUIRE_PERSISTENT_STORAGE
+        value: "1"
+
       - key: DATAFORGE_SECRET_KEY
         generateValue: true
 
@@ -67,3 +73,6 @@ services:
 
       - key: DATAFORGE_JOB_WORKERS
         value: "1"
+
+      - key: DATAFORGE_JOB_TIMEOUT_SECONDS
+        value: "900"

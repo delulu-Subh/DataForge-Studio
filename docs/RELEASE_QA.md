@@ -193,3 +193,73 @@ exports and logs to that disk. Horizontal scaling is intentionally disabled
 because SQLite and the local filesystem are not a multi-instance storage
 architecture. The Blueprint uses a paid `0.5c-512mb` plan; deployment remains
 operator-controlled with `autoDeploy: false`.
+
+
+## Production-readiness remediation status (branch: production-readiness-remediation)
+
+The remediation branch adds backward-compatible user/ownership columns and a
+migration path for existing Basic-auth workspace records; account login,
+session revocation, CSRF-protected logout, throttled login attempts, and an
+interactive account provisioning command; fail-closed production public-mode
+rejection; persistent-volume startup/readiness guards; and cooperative job
+cancellation, stage-boundary deadlines and retry-by-new-job semantics.
+
+The branch also adds ownership, migration, authentication, cancellation and
+retry regressions. These changes are not accepted or deployable until the
+branch's own full pytest, compile, release-audit and browser CI checks pass.
+
+The live Render service was independently observed on the Free plan with no
+persistent disk, no health-check path, and no `DATAFORGE_INSTANCE_DIR`.
+The committed Blueprint expects paid `0.5c-512mb` and a 1 GB volume at
+`/var/data`. Do not switch the live service to
+`DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1` until that disk is attached and any
+current files are migrated. Paid infrastructure changes require operator
+billing authorization.
+
+The account-mode transition also requires an admin to be provisioned against
+the persistent database before changing `DATAFORGE_ACCESS_MODE` from
+`basic` to `accounts`. The first admin can claim legacy shared data using
+the provisioning script after a backup is taken.
+
+
+## Additional authorization and recovery checks
+
+The remediation regression suite exercises owner isolation across dataset
+listing, profile, preview, records, selected-view export, deletion, report page,
+PDF/XLSX/HTML/JSON report downloads, analysis history and job cancellation.
+Filesystem-backed report downloads are authorized against the owner-scoped
+analysis run before a file path is opened. The completed-job run lookup also
+includes the authenticated owner.
+
+For the single-instance SQLite deployment, queued jobs survive a restart and
+are redispatched by the new process. Jobs already running at process stop are
+recorded as interrupted and can be retried using their saved configuration.
+
+
+## Exact-head production-readiness CI acceptance
+
+The production-readiness remediation branch passed GitHub Actions run
+`50612713782` on exact commit
+`7a06efce5a774bfeaeb4b1f0cd9477c6d0da6faa` (20 December 2026):
+
+- Ubuntu: 231 pytest tests passed; compile, JS syntax, immutable release
+  archive construction and extracted release audit passed.
+- Windows: 231 pytest tests passed; the PowerShell restore-archive validator
+  passed 21 positive/negative cases; JavaScript syntax check and isolated QA
+  script completed successfully.
+- Chromium: passed with 55 screenshots across 375, 768, 1024, 1280 and
+  1440-pixel viewport widths; no layout issues, console errors or uncaught
+  page errors were reported.
+
+Run:
+https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782
+
+Browser audit artifact:
+https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782/artifacts/17360691697
+
+This is code/CI evidence. It does not certify the live Render deployment:
+the live service is still on the Free plan without a persistent disk or
+health-check path, and the Blueprint adoption plan was blocked by missing
+Render payment information. The persistent-storage guard must remain
+unapplied to the current Free service. A durable-volume migration and
+backup/restore acceptance are still required before deployment.
