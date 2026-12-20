@@ -62,6 +62,7 @@ DOC_FILES = (
     "FEATURES.md",
     "FEATURE_GUIDE.md",
     "RELEASE_QA.md",
+    "PREMIUM_EXPERIENCE.md",
     "REMEDIATION_SUMMARY.md",
     "TEST_REPORT.md",
     "UI_QA.md",
@@ -163,6 +164,7 @@ def collect_release_files() -> list[Path]:
         candidates.add(ROOT / "docs" / filename)
     for filename in SCRIPT_FILES:
         candidates.add(ROOT / "scripts" / filename)
+    candidates.add(ROOT / "ops" / "create_dataforge_user.py")
 
     missing = sorted(str(path.relative_to(ROOT)) for path in candidates if not path.is_file())
     if missing:
@@ -189,6 +191,9 @@ def validate_archive_names(names: list[str]) -> None:
         f"{ARCHIVE_ROOT}/tests/current/test_reporting.py",
         f"{ARCHIVE_ROOT}/tests/current/test_frontend_contracts.py",
         f"{ARCHIVE_ROOT}/tests/current/test_web_integration.py",
+        f"{ARCHIVE_ROOT}/tests/current/test_multi_user_ownership.py",
+        f"{ARCHIVE_ROOT}/app/web/templates/auth/login.html",
+        f"{ARCHIVE_ROOT}/ops/create_dataforge_user.py",
         f"{ARCHIVE_ROOT}/.python-version",
         f"{ARCHIVE_ROOT}/README.md",
         f"{ARCHIVE_ROOT}/pyproject.toml",

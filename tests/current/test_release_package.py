@@ -57,3 +57,14 @@ def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths
 
     with pytest.raises(RuntimeError, match="Forbidden runtime or legacy path"):
         validate_archive_names(valid + ["DATAFORGE/instance/database.sqlite3"])
+
+
+
+def test_release_contains_account_bootstrap_and_ownership_contracts():
+    from scripts.build_release import collect_release_files
+
+    names = {path.relative_to(ROOT).as_posix() for path in collect_release_files()}
+    assert "ops/create_dataforge_user.py" in names
+    assert "app/web/templates/auth/login.html" in names
+    assert "tests/current/test_multi_user_ownership.py" in names
+    assert "docs/PREMIUM_EXPERIENCE.md" in names
