@@ -38,7 +38,7 @@ def wait_for_job(client, job_id, timeout=15):
         response = client.get(f"/api/v1/jobs/{job_id}")
         assert response.status_code == 200
         job = response.get_json()["job"]
-        if job["status"] in {"completed", "failed"}:
+        if job["status"] in {"completed", "failed", "cancelled", "timed_out"}:
             return job
         time.sleep(0.05)
     pytest.fail("Analysis job did not finish before the test timeout.")

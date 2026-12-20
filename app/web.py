@@ -193,6 +193,9 @@ def login_submit():
             login_error="Too many unsuccessful attempts. Try again in 15 minutes.",
         ), 429
 
+    # End the read transaction before recording a failed attempt. SQLite's
+    # rollback journal cannot safely commit a nested writer while this cursor's
+    # connection still holds its read transaction.
     with connect(current_app.config["DATABASE_PATH"]) as connection:
         user = connection.execute(
             """SELECT id,email,display_name,password_hash,role,session_version
@@ -204,9 +207,7 @@ def login_submit():
             and isinstance(user["password_hash"], str)
             and check_password_hash(user["password_hash"], password)
         )
-        if not valid:
-            _record_login_failure(bucket)
-        else:
+        if valid:
             connection.execute(
                 "UPDATE users SET last_login_at=? WHERE id=?",
                 (datetime.now(timezone.utc).isoformat(), user["id"]),
@@ -217,12 +218,12 @@ def login_submit():
             )
 
     if not valid:
+        _record_login_failure(bucket)
         return render_template(
             "auth/login.html",
             login_error="Email or password is incorrect.",
         ), 401
 
-    # Rotate the cookie/session contents at the authentication boundary.
     session.clear()
     session.permanent = True
     session["_dataforge_user_id"] = user["id"]
@@ -589,10 +590,10 @@ def retry_job(job_id):
     previous = repository.get_job(job_id)
     if not previous:
         return jsonify({"error": "job_not_found"}), 404
-    if previous["status"] not in {"failed", "cancelled"}:
+    if previous["status"] not in {"failed", "cancelled", "timed_out"}:
         return jsonify({
             "error": "job_not_retryable",
-            "message": "Only failed or cancelled jobs can be resubmitted.",
+            "message": "Only failed, cancelled or timed-out jobs can be resubmitted.",
         }), 409
     if not repository.get_dataset(previous["dataset_id"]):
         return jsonify({"error": "dataset_not_found"}), 404
