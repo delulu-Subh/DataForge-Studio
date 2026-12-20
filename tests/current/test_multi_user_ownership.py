@@ -240,20 +240,26 @@ def test_account_login_throttles_repeated_invalid_passwords(isolated_app_factory
     assert blocked.status_code == 429
 
 
-def test_production_rejects_anonymous_public_mode(isolated_app_factory):
-    import pytest
+def test_production_accepts_anonymous_public_mode(isolated_app_factory):
+    app = isolated_app_factory({
+        "ENVIRONMENT": "production",
+        "SECRET_KEY": "production-secret-key-that-is-at-least-32-characters",
+        "SESSION_COOKIE_SECURE": True,
+        "DEBUG": False,
+        "ACCESS_MODE": "public",
+        "TRUSTED_PROXY_COUNT": 1,
+        "USE_PROXY_FIX": True,
+        "CSRF_ENABLED": True,
+    })
 
-    with pytest.raises(RuntimeError, match="public mode"):
-        isolated_app_factory({
-            "ENVIRONMENT": "production",
-            "SECRET_KEY": "production-secret-key-that-is-at-least-32-characters",
-            "SESSION_COOKIE_SECURE": True,
-            "DEBUG": False,
-            "ACCESS_MODE": "public",
-            "TRUSTED_PROXY_COUNT": 1,
-            "USE_PROXY_FIX": True,
-            "CSRF_ENABLED": True,
-        })
+    response = app.test_client().get(
+        "/datasets",
+        base_url="https://dataforge.example.test",
+    )
+
+    assert app.config["ACCESS_MODE"] == "public"
+    assert response.status_code == 200
+    assert "WWW-Authenticate" not in response.headers
 
 
 def test_basic_auth_migration_assigns_legacy_unowned_rows_to_shared_owner(tmp_path):
