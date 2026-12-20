@@ -83,6 +83,13 @@
         </div>
         <div class="topbar-actions">
           <a class="button button-quiet button-small" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
+          {% if dataforge_access_mode == 'accounts' and current_user %}
+          <span class="account-identity">{{ current_user.display_name or current_user.email }}</span>
+          <form class="account-logout" action="{{ url_for('pages.logout') }}" method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="button button-quiet button-small" type="submit">Sign out</button>
+          </form>
+          {% endif %}
         </div>
       </header>
 

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e0904">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>Sign in · DataForge Studio</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+</head>
+<body>
+  <main class="auth-page">
+    <section class="auth-card" aria-labelledby="login-title">
+      <a class="auth-brand" href="{{ url_for('pages.login') }}">
+        <span class="auth-brand-mark" aria-hidden="true">D</span>
+        <span>DataForge <small>STUDIO</small></span>
+      </a>
+      <p class="auth-kicker">PRIVATE ANALYTICS WORKSPACE</p>
+      <h1 id="login-title">Sign in to DataForge.</h1>
+      <p class="auth-subtitle">Access your datasets, analysis runs and reports in your private workspace.</p>
+      {% if login_error %}
+      <p class="auth-error" role="alert">{{ login_error }}</p>
+      {% endif %}
+      <form class="auth-form" action="{{ url_for('pages.login_submit') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Email address
+          <input type="email" name="email" autocomplete="username" required maxlength="320">
+        </label>
+        <label>Password
+          <input type="password" name="password" autocomplete="current-password" required>
+        </label>
+        <button type="submit">Sign in <span aria-hidden="true">↗</span></button>
+      </form>
+      <p class="auth-footnote">Accounts are provisioned by the workspace administrator. Public registration is disabled.</p>
+    </section>
+  </main>
+</body>
+</html>

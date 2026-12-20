@@ -2,9 +2,11 @@ import json
 import uuid
 import re
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from flask import Blueprint, current_app, jsonify, request, render_template, redirect, url_for, send_file, abort, Response
+import hashlib
+from flask import Blueprint, current_app, g, session, jsonify, request, render_template, redirect, url_for, send_file, abort, Response, flash
+from werkzeug.security import check_password_hash
 from .repositories import ActiveJobLimitReached, Repository
 from .jobs import JobDispatchError
 from .database import connect
@@ -34,7 +36,12 @@ def protect_state_changing_requests():
     return None
 
 
-def repo(): return Repository(current_app.config["DATABASE_PATH"])
+def repo():
+    """Return the request-scoped repository for the authenticated principal."""
+    return Repository(
+        current_app.config["DATABASE_PATH"],
+        owner_id=getattr(g, "dataforge_user_id", None),
+    )
 
 
 def _nonce_standalone_report_blocks(document):
@@ -102,6 +109,133 @@ def _workspace_context():
         "report_count": repo().count_reports(),
         "runs": repo().list_runs(limit=5),
     }
+
+
+def _login_bucket(email):
+    material = f"{(request.remote_addr or 'unknown')}\\0{email.strip().lower()}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _login_locked(bucket_hash):
+    now = datetime.now(timezone.utc)
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failures,window_started_at,locked_until "
+            "FROM auth_login_throttles WHERE bucket_hash=?",
+            (bucket_hash,),
+        ).fetchone()
+        if not row:
+            return False
+        if row["locked_until"]:
+            locked_until = datetime.fromisoformat(row["locked_until"])
+            if locked_until > now:
+                return True
+        window_start = datetime.fromisoformat(row["window_started_at"])
+        if now - window_start > timedelta(minutes=15):
+            connection.execute(
+                "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
+                (bucket_hash,),
+            )
+            return False
+        return int(row["failures"]) >= 8
+
+
+def _record_login_failure(bucket_hash):
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failures,window_started_at FROM auth_login_throttles "
+            "WHERE bucket_hash=?",
+            (bucket_hash,),
+        ).fetchone()
+        if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=15):
+            failures = 1
+            connection.execute(
+                """INSERT INTO auth_login_throttles
+                   (bucket_hash,failures,window_started_at,locked_until)
+                   VALUES(?,?,?,NULL)
+                   ON CONFLICT(bucket_hash) DO UPDATE SET
+                     failures=excluded.failures,
+                     window_started_at=excluded.window_started_at,
+                     locked_until=NULL""",
+                (bucket_hash, failures, now_text),
+            )
+        else:
+            failures = int(row["failures"]) + 1
+            locked_until = (now + timedelta(minutes=15)).isoformat() if failures >= 8 else None
+            connection.execute(
+                """UPDATE auth_login_throttles
+                   SET failures=?,locked_until=? WHERE bucket_hash=?""",
+                (failures, locked_until, bucket_hash),
+            )
+
+
+@pages.get("/login")
+def login():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    return render_template("auth/login.html")
+
+
+@pages.post("/login")
+def login_submit():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    email = str(request.form.get("email", "")).strip().lower()
+    password = request.form.get("password", "")
+    bucket = _login_bucket(email)
+    if _login_locked(bucket):
+        return render_template(
+            "auth/login.html",
+            login_error="Too many unsuccessful attempts. Try again in 15 minutes.",
+        ), 429
+
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        user = connection.execute(
+            """SELECT id,email,display_name,password_hash,role,session_version
+               FROM users WHERE email=? AND is_active=1 AND auth_provider='password'""",
+            (email,),
+        ).fetchone()
+        valid = bool(
+            user
+            and isinstance(user["password_hash"], str)
+            and check_password_hash(user["password_hash"], password)
+        )
+        if not valid:
+            _record_login_failure(bucket)
+        else:
+            connection.execute(
+                "UPDATE users SET last_login_at=? WHERE id=?",
+                (datetime.now(timezone.utc).isoformat(), user["id"]),
+            )
+            connection.execute(
+                "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
+                (bucket,),
+            )
+
+    if not valid:
+        return render_template(
+            "auth/login.html",
+            login_error="Email or password is incorrect.",
+        ), 401
+
+    # Rotate the cookie/session contents at the authentication boundary.
+    session.clear()
+    session.permanent = True
+    session["_dataforge_user_id"] = user["id"]
+    session["_dataforge_session_version"] = user["session_version"]
+    return redirect(url_for("pages.workspace_page"))
+
+
+@pages.post("/logout")
+def logout():
+    if current_app.config.get("ACCESS_MODE") != "accounts":
+        abort(404)
+    session.clear()
+    return redirect(url_for("pages.login"))
 
 
 @pages.get("/")

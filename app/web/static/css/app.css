@@ -2004,3 +2004,24 @@ select option { background: #151210; color: var(--fg); }
   .workspace-overview .forge-pipeline-arrow { display: none; }
   .workspace-overview .forge-pipeline small { white-space: normal; }
 }
+
+
+/* Individual-account authentication controls. */
+.account-identity { color: rgba(245,244,247,.68); font-size: 10px; }
+.account-logout { display:inline-flex; margin:0; }
+.account-logout button { cursor:pointer; }
+.auth-page { min-height:100vh; display:grid; place-items:center; padding:32px 18px; background:#0e0904; color:#f5f4f7; }
+.auth-card { width:min(430px,100%); padding:clamp(26px,5vw,42px); border:1px solid rgba(247,230,196,.15); background:#151210; box-shadow:0 24px 90px rgba(0,0,0,.28); }
+.auth-brand { display:flex; align-items:center; gap:12px; margin-bottom:42px; color:#f5f4f7; text-decoration:none; font-weight:650; }
+.auth-brand-mark { display:grid; width:38px; height:38px; place-items:center; border-radius:9px; background:linear-gradient(145deg,#f4d898,#c8913f); color:#17120b; font-weight:800; }
+.auth-kicker { margin:0 0 12px; color:#e7bd64; font:600 9px/1.4 var(--font-mono); letter-spacing:.18em; }
+.auth-card h1 { margin:0; color:#f5f4f7; font:500 32px/1.1 var(--font-display); letter-spacing:-.045em; }
+.auth-subtitle { margin:12px 0 28px; color:rgba(245,244,247,.58); font-size:12px; line-height:1.7; }
+.auth-form { display:grid; gap:15px; }
+.auth-form label { display:grid; gap:7px; color:rgba(245,244,247,.77); font-size:10px; font-weight:600; }
+.auth-form input { width:100%; min-height:44px; border:1px solid rgba(247,230,196,.18); border-radius:4px; padding:0 12px; background:#0e0904; color:#f5f4f7; font:inherit; }
+.auth-form input:focus-visible { outline:2px solid #e7bd64; outline-offset:2px; }
+.auth-form button { min-height:44px; margin-top:8px; border:0; border-radius:4px; background:#e7bd64; color:#17120b; font-weight:700; cursor:pointer; }
+.auth-error { margin:0 0 18px; padding:11px 12px; border-left:2px solid #d87952; background:rgba(216,121,82,.1); color:#f5c2a9; font-size:11px; line-height:1.5; }
+.auth-footnote { margin:22px 0 0; color:rgba(245,244,247,.38); font-size:9px; }
+@media(max-width:600px){.account-identity{display:none;}}
