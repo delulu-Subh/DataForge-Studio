@@ -14,15 +14,23 @@
 <body class="{% if request.endpoint == 'pages.home' %}overview-route{% else %}workspace-route{% endif %}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   {% if dataset is defined and dataset %}
-    {% set explorer_href = url_for('pages.explorer_page', dataset_id=dataset.id) %}
+    {% set nav_dataset_id = dataset.id %}
   {% elif datasets is defined and datasets %}
-    {% set explorer_href = url_for('pages.explorer_page', dataset_id=datasets[0].id) %}
+    {% set nav_dataset_id = datasets[0].id %}
+  {% else %}
+    {% set nav_dataset_id = none %}
+  {% endif %}
+  {% if nav_dataset_id %}
+    {% set explorer_href = url_for('pages.explorer_page', dataset_id=nav_dataset_id) %}
+    {% set analysis_href = url_for('pages.analysis_page', dataset_id=nav_dataset_id) %}
   {% else %}
     {% set explorer_href = url_for('pages.datasets_page') %}
+    {% set analysis_href = url_for('pages.datasets_page') %}
   {% endif %}
+
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
-      <a class="brand" href="{{ url_for('pages.home') }}" aria-label="DataForge Studio home">
+      <a class="brand" href="{{ url_for('pages.workspace_page') }}" aria-label="DataForge Studio workspace">
         <span class="brand-mark" aria-hidden="true">D</span>
         <span class="brand-copy">DataForge <small>STUDIO</small></span>
       </a>
@@ -34,26 +42,29 @@
 
       <div class="nav-label">WORKSPACE</div>
       <nav class="primary-nav" aria-label="Workspace">
-        <a href="{{ url_for('pages.home') }}" class="nav-link {% if request.endpoint == 'pages.home' %}active{% endif %}">
+        <a href="{{ url_for('pages.workspace_page') }}" class="nav-link {% if request.endpoint == 'pages.workspace_page' %}active{% endif %}" {% if request.endpoint == 'pages.workspace_page' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">◈</span><span>Overview</span>
         </a>
-        <a href="{{ url_for('pages.datasets_page') }}" class="nav-link {% if request.endpoint in ['pages.datasets_page','pages.dataset_page','pages.analysis_page'] %}active{% endif %}">
+        <a href="{{ url_for('pages.datasets_page') }}" class="nav-link {% if request.endpoint in ['pages.datasets_page','pages.dataset_page'] %}active{% endif %}" {% if request.endpoint in ['pages.datasets_page','pages.dataset_page'] %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">▤</span><span>Datasets</span>
         </a>
-        <a href="{{ explorer_href }}" class="nav-link {% if request.endpoint == 'pages.explorer_page' %}active{% endif %}">
+        <a href="{{ explorer_href }}" class="nav-link {% if request.endpoint == 'pages.explorer_page' %}active{% endif %}" {% if request.endpoint == 'pages.explorer_page' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">⌘</span><span>Explorer</span>
         </a>
-        <a href="{{ url_for('pages.reports_page') }}" class="nav-link {% if request.endpoint in ['pages.reports_page','pages.report_page'] %}active{% endif %}">
+        <a href="{{ analysis_href }}" class="nav-link {% if request.endpoint == 'pages.analysis_page' %}active{% endif %}" {% if request.endpoint == 'pages.analysis_page' %}aria-current="page"{% endif %}>
+          <span class="nav-icon" aria-hidden="true">⌁</span><span>Analysis</span>
+        </a>
+        <a href="{{ url_for('pages.reports_page') }}" class="nav-link {% if request.endpoint in ['pages.reports_page','pages.report_page'] %}active{% endif %}" {% if request.endpoint in ['pages.reports_page','pages.report_page'] %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">▧</span><span>Reports</span>
         </a>
-        <a href="{{ url_for('pages.history_page') }}" class="nav-link {% if request.endpoint == 'pages.history_page' %}active{% endif %}">
+        <a href="{{ url_for('pages.history_page') }}" class="nav-link {% if request.endpoint == 'pages.history_page' %}active{% endif %}" {% if request.endpoint == 'pages.history_page' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">◷</span><span>History</span>
         </a>
       </nav>
 
       <div class="nav-label nav-label-spaced">PREFERENCES</div>
       <nav class="secondary-nav" aria-label="Preferences">
-        <a href="{{ url_for('pages.settings_page') }}" class="nav-link {% if request.endpoint == 'pages.settings_page' %}active{% endif %}">
+        <a href="{{ url_for('pages.settings_page') }}" class="nav-link {% if request.endpoint == 'pages.settings_page' %}active{% endif %}" {% if request.endpoint == 'pages.settings_page' %}aria-current="page"{% endif %}>
           <span class="nav-icon" aria-hidden="true">⚙</span><span>Settings</span>
         </a>
       </nav>
