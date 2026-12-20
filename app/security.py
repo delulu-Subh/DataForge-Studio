@@ -2,8 +2,7 @@
 """Application-wide access boundaries, CSRF validation and security headers.
 
 DataForge supports loopback-only local mode, shared HTTPS Basic authentication,
-and individual HTTPS account sessions. Anonymous public access is development-only
-and rejected by the production entry point.
+individual HTTPS account sessions, and isolated anonymous public sessions.
 """
 from __future__ import annotations
 
@@ -207,6 +206,10 @@ def init_security(app: Any) -> None:
                 g.dataforge_user = user
 
         elif access_mode == "public":
+            # Platform probes carry no visitor data and must not allocate guests.
+            if request.method == "GET" and request.path in {"/health", "/ready"}:
+                return None
+
             # Public means no login prompt, not a shared anonymous workspace.
             # Give each browser a random, signed-session-bound principal and
             # use the same owner-scoped repository checks as account mode.
