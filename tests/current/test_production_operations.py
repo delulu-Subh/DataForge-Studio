@@ -116,3 +116,31 @@ def test_readiness_corrupt_database_path_does_not_leak_connection(
         and "unclosed database" in str(item.message).lower()
     ]
     assert not leaked, leaked
+
+
+
+def test_wsgi_entrypoint_accepts_individual_accounts_mode(monkeypatch):
+    import runpy
+    import app as app_package
+
+    monkeypatch.setenv("DATAFORGE_ENV", "production")
+    monkeypatch.setenv("DATAFORGE_ACCESS_MODE", "accounts")
+    monkeypatch.setenv("DATAFORGE_TRUSTED_PROXY_COUNT", "1")
+    monkeypatch.setenv("DATAFORGE_USE_PROXY_FIX", "1")
+    monkeypatch.setattr(app_package, "create_app", lambda: "test-application")
+
+    namespace = runpy.run_path(str(Path(__file__).resolve().parents[2] / "wsgi.py"))
+
+    assert namespace["app"] == "test-application"
+
+
+def test_wsgi_entrypoint_rejects_anonymous_public_mode(monkeypatch):
+    import runpy
+
+    monkeypatch.setenv("DATAFORGE_ENV", "production")
+    monkeypatch.setenv("DATAFORGE_ACCESS_MODE", "public")
+    monkeypatch.setenv("DATAFORGE_TRUSTED_PROXY_COUNT", "1")
+    monkeypatch.setenv("DATAFORGE_USE_PROXY_FIX", "1")
+
+    with pytest.raises(RuntimeError, match="basic or accounts"):
+        runpy.run_path(str(Path(__file__).resolve().parents[2] / "wsgi.py"))

@@ -19,10 +19,11 @@ access_mode = os.environ.get(
     "DATAFORGE_ACCESS_MODE", "local"
 ).strip().lower()
 
-if access_mode not in {"basic", "public"}:
+if access_mode not in {"basic", "accounts"}:
     raise RuntimeError(
         "Production WSGI mode requires "
-        "DATAFORGE_ACCESS_MODE=basic or public."
+        "DATAFORGE_ACCESS_MODE=basic or accounts. "
+        "Anonymous public mode is not supported."
     )
 
 
