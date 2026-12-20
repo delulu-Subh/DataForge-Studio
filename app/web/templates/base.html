@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#08111F">
+  <meta name="theme-color" content="#0e0904">
   <meta name="description" content="DataForge Studio turns uploaded datasets into clear, evidence-backed analysis and reports.">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}DataForge Studio{% endblock %}</title>
@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   {% block head %}{% endblock %}
 </head>
-<body>
+<body class="{% if request.endpoint == 'pages.home' %}overview-route{% else %}workspace-route{% endif %}">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Primary navigation">
@@ -22,7 +22,7 @@
 
       <div class="workspace-switcher">
         <span class="workspace-dot" aria-hidden="true"></span>
-        <span><strong>Local workspace</strong><small>Private by default</small></span>
+        <span><strong>Application workspace</strong><small>Stored in configured location</small></span>
         <span class="workspace-chevron" aria-hidden="true">⌄</span>
       </div>
 
@@ -51,8 +51,8 @@
 
       <div class="sidebar-foot">
         <span class="status-dot" aria-hidden="true"></span>
-        <span>Processing stays on this device</span>
-        <small>DataForge Studio · Local-first</small>
+        <span>Processing uses this application</span>
+        <small>DataForge Studio · Workspace</small>
       </div>
     </aside>
 
@@ -63,7 +63,7 @@
           <span class="topbar-title">DataForge Studio</span>
         </div>
         <div class="topbar-actions">
-          <span class="privacy-indicator"><span class="status-dot" aria-hidden="true"></span> Local processing</span>
+          <span class="privacy-indicator"><span class="status-dot" aria-hidden="true"></span> App-managed processing</span>
           <a class="button button-primary button-small" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
         </div>
       </header>

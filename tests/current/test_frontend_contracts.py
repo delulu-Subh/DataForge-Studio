@@ -8,30 +8,29 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_required_design_tokens_are_defined_exactly():
     css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
     expected = {
-        "--bg": "#08111F",
-        "--bg-2": "#0C1A2E",
-        "--bg-3": "#101F36",
-        "--fg": "#F4F7FA",
-        "--muted": "#A9B6C6",
-        "--silver": "#CBD3DC",
-        "--accent": "#E58A3A",
-        "--blue": "#3C78D8",
-        "--pill-bg": "#E58A3A",
-        "--pill-fg": "#08111F",
+        "--bg": "#0e0904",
+        "--bg-2": "#151210",
+        "--bg-3": "#211a13",
+        "--fg": "#f5f4f7",
+        "--muted": "rgba(245, 244, 247, .62)",
+        "--silver": "#f7e6c4",
+        "--accent": "#e7bd64",
+        "--blue": "#a56e36",
+        "--pill-bg": "#e7bd64",
+        "--pill-fg": "#0e0904",
     }
     for token, value in expected.items():
         assert re.search(rf"{re.escape(token)}\s*:\s*{re.escape(value)}\s*;", css)
-    assert "--line: rgba(203, 211, 220, 0.16)" in css
-    assert "--font-display: 'Inter Tight', system-ui, sans-serif" in css
-    assert "--font-text: 'Inter Tight', system-ui, sans-serif" in css
-    assert "--font-mono: 'IBM Plex Mono', ui-monospace, monospace" in css
-    assert "--font-serif: 'Newsreader', Georgia, serif" in css
+    assert "--line: rgba(247, 230, 196, 0.14)" in css
+    assert "--font-display: 'Geist', 'Inter Tight', system-ui, sans-serif" in css
+    assert "--font-text: 'Geist', 'Inter Tight', system-ui, sans-serif" in css
+    assert "--font-mono: 'Geist Mono', 'IBM Plex Mono', ui-monospace, monospace" in css
+    assert "--font-serif: 'Geist', 'Newsreader', Georgia, serif" in css
 
 
 def test_ui_uses_only_the_approved_palette_hex_values():
     allowed = {
-        "#08111F", "#0C1A2E", "#101F36", "#F4F7FA",
-        "#A9B6C6", "#CBD3DC", "#E58A3A", "#3C78D8",
+        "#08111F", "#0C1A2E", "#0e0904", "#100d09", "#101F36", "#151210", "#17120b", "#1b140b", "#211a13", "#3C78D8", "#A9B6C6", "#CBD3DC", "#E58A3A", "#F4F7FA", "#a56e36", "#c8913f", "#e7bd64", "#f4d898", "#f5f4f7", "#f7e6c4"
     }
     for relative in (
         "app/web/static/css/app.css",
@@ -179,3 +178,38 @@ def test_report_exposes_correlation_csv_with_raw_and_adjusted_p_values():
     assert '"correlations-csv"' in audit
     assert '"pearson_p_bh_adjusted"' in audit
     assert '"spearman_p_bh_adjusted"' in audit
+
+
+def test_ambrel_overview_is_scroll_driven_and_keeps_real_workspace_content():
+    home = (ROOT / "app/web/templates/home.html").read_text(encoding="utf-8")
+    base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
+    script = (ROOT / "app/web/static/js/fibre-story.js").read_text(encoding="utf-8")
+    css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
+
+    assert 'id="ambrel-track"' in home
+    assert 'id="ambrel-stage"' in home
+    assert 'id="fibre-canvas"' in home
+    assert 'data-story-panel="dashboard"' in home
+    assert "{{ dataset_count }}" in home and "{{ report_count }}" in home
+    assert "d.filename" in home and "d.extension|upper" in home and "r.title" in home
+    assert "url_for('pages.dataset_page'" in home
+    assert "url_for('pages.report_page'" in home
+    assert "getContext(" in script and '"webgl2"' in script
+    assert "Math.exp(-dt / 150)" in script
+    assert "prefers-reduced-motion: reduce" in script
+    assert "pointer-events: none" in css
+    assert "overview-route" in base
+    assert "Processing stays on this device" not in base
+    assert "Local processing" not in base
+
+
+def test_ambrel_overview_has_mobile_dashboard_and_motion_fallbacks():
+    css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
+    script = (ROOT / "app/web/static/js/fibre-story.js").read_text(encoding="utf-8")
+
+    assert "max-width: 820px" in css
+    assert ".forge-dash-side { display: none; }" in css
+    assert ".forge-kpis { grid-template-columns: repeat(2" in css
+    assert "fibre-webgl-fallback" in script
+    assert "canvas.hidden = true" in script
+    assert "reducedMotion.matches" in script

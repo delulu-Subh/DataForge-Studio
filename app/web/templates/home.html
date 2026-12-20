@@ -1,9 +1,140 @@
-{% extends 'base.html' %}{% block title %}Overview · DataForge Studio{% endblock %}
+{% extends 'base.html' %}
+{% block title %}DataForge Studio — Data to Decisions{% endblock %}
 {% block content %}
-<section class="page-heading"><div><span class="eyebrow">OVERVIEW</span><h1>Your data analysis workspace</h1><p>Upload a dataset, explore its structure and turn the results into an evidence-backed report.</p></div><a class="button" href="{{ url_for('pages.datasets_page') }}">＋ Upload dataset</a></section>
-<div class="hero-panel"><div><span class="pill">AUTOMATED DATA ANALYST</span><h2>From raw data to clear findings.</h2><p>DataForge profiles your data, runs suitable descriptive and statistical analyses, creates visualisations and assembles a report you can inspect and export.</p><a class="button button-light" href="{{ url_for('pages.datasets_page') }}">Start with a dataset <span>→</span></a></div><div class="hero-graphic"><div class="mini-card"><span>DATA QUALITY</span><strong>Profile</strong><div class="mini-lines"><i></i><i></i><i></i></div></div><div class="mini-card mini-chart"><span>ANALYSIS</span><div class="bars"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>
-<div class="section-heading"><div><h2>Workspace</h2><p>Recent datasets and generated reports</p></div></div>
-<div class="metric-grid"><div class="metric-card"><span>Uploaded datasets</span><strong>{{ dataset_count }}</strong><small>In this workspace</small></div><div class="metric-card"><span>Recent reports</span><strong>{{ report_count }}</strong><small>Saved reports</small></div><div class="metric-card"><span>Analysis mode</span><strong>Automatic + Custom</strong><small>One shared analysis engine</small></div></div>
-<div class="two-column"><section class="panel"><div class="panel-heading"><h3>Recent datasets</h3><a href="{{ url_for('pages.datasets_page') }}">View all →</a></div>{% if datasets %}<div class="list-items">{% for d in datasets %}<a class="list-item" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}"><span class="file-icon">CSV</span><span class="list-main"><strong>{{ d.filename }}</strong><small>{{ d.row_count|number_format }} rows · {{ d.column_count }} columns</small></span><span class="muted">→</span></a>{% endfor %}</div>{% else %}<div class="empty-state"><div class="empty-icon">↥</div><strong>No datasets yet</strong><p>Upload your first dataset to begin.</p><a class="button button-small" href="{{ url_for('pages.datasets_page') }}">Upload dataset</a></div>{% endif %}</section>
-<section class="panel"><div class="panel-heading"><h3>Recent reports</h3><a href="{{ url_for('pages.reports_page') }}">View all →</a></div>{% if reports %}<div class="list-items">{% for r in reports %}<a class="list-item" href="{{ url_for('pages.report_page',run_id=r.run_id) }}"><span class="report-icon">▧</span><span class="list-main"><strong>{{ r.title }}</strong><small>{{ r.filename }} · {{ r.created_at[:10] }}</small></span><span class="muted">→</span></a>{% endfor %}</div>{% else %}<div class="empty-state"><div class="empty-icon">▧</div><strong>No reports generated</strong><p>Reports will appear here after an analysis completes.</p></div>{% endif %}</section></div>
+<div id="ambrel-track" aria-hidden="true"></div>
+
+<div id="ambrel-stage" class="ambrel-stage" aria-label="DataForge Studio introduction">
+  <canvas id="fibre-canvas" class="fibre-canvas" aria-hidden="true"></canvas>
+  <div class="ambrel-vignette" aria-hidden="true"></div>
+  <div class="ambrel-grain" aria-hidden="true"></div>
+
+  <header class="ambrel-nav">
+    <a class="ambrel-brand" href="{{ url_for('pages.home') }}" aria-label="DataForge Studio home">
+      <svg class="ambrel-mark" viewBox="0 0 38 34" role="img" aria-label="">
+        <defs>
+          <linearGradient id="forge-gold" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#f4d898"/>
+            <stop offset="1" stop-color="#c8913f"/>
+          </linearGradient>
+        </defs>
+        <path d="M4 26 12 6h6L10 26z" fill="url(#forge-gold)"/>
+        <path d="M15 26 23 6h6L21 26z" fill="url(#forge-gold)"/>
+        <path d="M26 26 32 11h4l-6 15z" fill="url(#forge-gold)" opacity=".78"/>
+      </svg>
+      <span>DataForge <small>STUDIO</small></span>
+    </a>
+
+    <nav class="ambrel-links" aria-label="Main navigation">
+      <a href="{{ url_for('pages.datasets_page') }}">PRODUCT</a>
+      <a href="{{ url_for('pages.datasets_page') }}">FEATURES <span>+</span></a>
+      <a href="{{ url_for('pages.reports_page') }}">SOLUTIONS</a>
+      <a href="#df-dashboard" data-story-target="18">WORKSPACE</a>
+    </nav>
+
+    <a class="ambrel-nav-cta" href="{{ url_for('pages.datasets_page') }}">GET STARTED <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <section class="story-copy hero-copy" data-story-panel="hero" aria-hidden="false">
+    <p class="story-eyebrow"><span aria-hidden="true"></span> DATA INTELLIGENCE</p>
+    <h1 data-scramble>Turn raw data into<br>clear decisions.</h1>
+    <p class="story-lede">A focused workspace for profiling, exploring and analysing tabular data — then turning the evidence into reports you can inspect, share and export.</p>
+    <div class="story-actions">
+      <a class="story-button story-button-light" href="{{ url_for('pages.datasets_page') }}">GET STARTED <span class="story-plus" aria-hidden="true">+</span></a>
+      <a class="story-button story-button-dark" href="{{ url_for('pages.reports_page') }}">EXPLORE REPORTS <span aria-hidden="true">↗</span></a>
+    </div>
+    <p class="story-note">AUTOMATED ANALYSIS · EVIDENCE BEFORE INTERPRETATION</p>
+  </section>
+
+  <section class="story-copy platform-copy" data-story-panel="platform" aria-hidden="true" inert>
+    <p class="story-eyebrow"><span aria-hidden="true"></span> ABOUT THE PLATFORM</p>
+    <h2>One workspace.<br>Every stage of analysis.</h2>
+    <p class="story-lede">Bring datasets into one coherent workflow. Inspect structure and data quality, explore the records, configure analysis and preserve the results in a reproducible report.</p>
+    <a class="story-inline-link" href="{{ url_for('pages.datasets_page') }}">EXPLORE THE DATA EXPLORER <span aria-hidden="true">→</span></a>
+  </section>
+
+  <section class="story-copy solution-copy" data-story-panel="solution" aria-hidden="true" inert>
+    <p class="story-eyebrow"><span aria-hidden="true"></span> THE SOLUTION</p>
+    <h2>From raw data to<br>reliable findings.</h2>
+    <p class="story-lede">A shared analytical engine, transparent statistical safeguards and exportable evidence keep the workflow focused on understanding data — not chasing disconnected tools.</p>
+  </section>
+
+  <section class="forge-dashboard" id="df-dashboard" data-story-panel="dashboard" aria-label="Live DataForge workspace overview" aria-hidden="true" inert>
+    <aside class="forge-dash-side" aria-label="Workspace sections">
+      <a class="forge-dash-brand" href="{{ url_for('pages.home') }}"><span class="forge-dash-symbol">D</span><span>DataForge<small>STUDIO</small></span></a>
+      <span class="forge-dash-label">WORKSPACE</span>
+      <a class="forge-dash-nav active" href="{{ url_for('pages.home') }}"><span>◈</span> Overview</a>
+      <a class="forge-dash-nav" href="{{ url_for('pages.datasets_page') }}"><span>▤</span> Datasets</a>
+      <a class="forge-dash-nav" href="{{ url_for('pages.datasets_page') }}"><span>⌘</span> Explorer</a>
+      <a class="forge-dash-nav" href="{{ url_for('pages.reports_page') }}"><span>▧</span> Reports</a>
+      <a class="forge-dash-nav" href="{{ url_for('pages.history_page') }}"><span>◷</span> History</a>
+      <div class="forge-dash-side-foot"><i></i> Workspace ready</div>
+    </aside>
+
+    <div class="forge-dash-main">
+      <div class="forge-dash-top">
+        <div><span class="forge-dash-kicker">DATA ANALYSIS WORKSPACE</span><h2>Workspace overview</h2><p>Your recent datasets and generated reports.</p></div>
+        <a class="forge-dash-upload" href="{{ url_for('pages.datasets_page') }}">＋ Upload dataset</a>
+      </div>
+
+      <div class="forge-kpis">
+        <article class="forge-kpi"><span>UPLOADED DATASETS</span><strong>{{ dataset_count }}</strong><small>Available in this workspace</small><i class="kpi-spark spark-a" aria-hidden="true"></i></article>
+        <article class="forge-kpi"><span>GENERATED REPORTS</span><strong>{{ report_count }}</strong><small>Saved analysis outputs</small><i class="kpi-spark spark-b" aria-hidden="true"></i></article>
+        <article class="forge-kpi"><span>ANALYSIS MODES</span><strong>02</strong><small>Automatic + Custom</small><i class="kpi-spark spark-c" aria-hidden="true"></i></article>
+      </div>
+
+      <div class="forge-dash-grid">
+        <section class="forge-dash-card forge-recent-data">
+          <div class="forge-card-head"><div><span>WORKSPACE CONTENT</span><h3>Recent datasets</h3></div><a href="{{ url_for('pages.datasets_page') }}">View all →</a></div>
+          {% if datasets %}
+          <div class="forge-items">
+            {% for d in datasets %}
+            <a class="forge-item" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}">
+              <span class="forge-file-mark">{{ d.extension|upper }}</span>
+              <span class="forge-item-copy"><strong>{{ d.filename }}</strong><small>{{ d.row_count|number_format }} rows <b>·</b> {{ d.column_count }} columns</small></span>
+              <span class="forge-item-arrow">↗</span>
+            </a>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="forge-empty"><span>↥</span><strong>No datasets yet</strong><p>Upload a dataset to start profiling and analysis.</p><a href="{{ url_for('pages.datasets_page') }}">Upload first dataset →</a></div>
+          {% endif %}
+        </section>
+
+        <section class="forge-dash-card forge-recent-reports">
+          <div class="forge-card-head"><div><span>ANALYSIS OUTPUT</span><h3>Recent reports</h3></div><a href="{{ url_for('pages.reports_page') }}">View all →</a></div>
+          {% if reports %}
+          <div class="forge-items">
+            {% for r in reports %}
+            <a class="forge-item" href="{{ url_for('pages.report_page',run_id=r.run_id) }}">
+              <span class="forge-report-mark">▧</span>
+              <span class="forge-item-copy"><strong>{{ r.title }}</strong><small>{{ r.filename }} <b>·</b> {{ r.created_at[:10] }}</small></span>
+              <span class="forge-item-arrow">↗</span>
+            </a>
+            {% endfor %}
+          </div>
+          {% else %}
+          <div class="forge-empty"><span>▧</span><strong>No reports generated</strong><p>Completed analyses will appear here as reports.</p></div>
+          {% endif %}
+        </section>
+      </div>
+
+      <div class="forge-dash-bottom">
+        <div class="forge-pipeline-title"><span>THE DATAFORGE WORKFLOW</span><strong>One connected analytical process</strong></div>
+        <div class="forge-pipeline">
+          <div><i>01</i><span><b>Profile</b><small>Understand the dataset</small></span></div>
+          <span class="forge-pipeline-arrow">→</span>
+          <div><i>02</i><span><b>Analyse</b><small>Inspect patterns and evidence</small></span></div>
+          <span class="forge-pipeline-arrow">→</span>
+          <div><i>03</i><span><b>Report</b><small>Preserve and export findings</small></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="ambrel-scroll-cue" aria-hidden="true"><span></span> SCROLL TO EXPLORE</div>
+  <div class="ambrel-progress" aria-hidden="true"><span id="ambrel-progress-bar"></span></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/fibre-story.js') }}" defer></script>
 {% endblock %}
