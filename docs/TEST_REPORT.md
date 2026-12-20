@@ -62,3 +62,19 @@ Run: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50605873440
 Visual audit artifact: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50605873440/artifacts/17358315402
 
 These checks apply to `e115881`, not the remediation branch. The remediation branch must pass its own exact-commit CI before merge.
+
+
+## Production-readiness remediation — exact-head verification
+
+- Branch: `production-readiness-remediation`
+- Exact commit: `7a06efce5a774bfeaeb4b1f0cd9477c6d0da6faa`
+- Workflow: **DataForge CI**, run `50612713782`; completed successfully on 20 December 2026.
+- Ubuntu 3.12 regression suite: **231 passed in 10.34 seconds**.
+- Ubuntu JavaScript syntax and Python compilation: passed.
+- Immutable source archive construction and extracted source-release audit: passed.
+- Windows 2022 / PowerShell isolated QA: **231 passed in 31.80 seconds**; restore archive path validator passed all **21 positive/negative cases**; JavaScript syntax check passed; script ended with `QA commands completed successfully.`.
+- Chromium responsive/browser audit: **55 screenshots** across viewport widths **375, 768, 1024, 1280 and 1440 px**. Machine-readable audit reported `passed: true`, with empty `layout_issues`, `console_errors` and `page_errors` arrays.
+- UI artifact: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782/artifacts/17360691697
+- Run: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782
+
+These checks establish source/build/test and browser behavior for the exact branch commit. They do not establish a production upload-to-report smoke test against the live Render service, Windows screen-reader acceptance, external security penetration testing, or durable backup/restore acceptance on an attached production disk. The live Render service remains Free/ephemeral at this verification point; do not deploy the persistent-storage-required Blueprint until the paid volume is attached and existing data is migrated.

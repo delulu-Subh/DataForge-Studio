@@ -234,3 +234,32 @@ includes the authenticated owner.
 For the single-instance SQLite deployment, queued jobs survive a restart and
 are redispatched by the new process. Jobs already running at process stop are
 recorded as interrupted and can be retried using their saved configuration.
+
+
+## Exact-head production-readiness CI acceptance
+
+The production-readiness remediation branch passed GitHub Actions run
+`50612713782` on exact commit
+`7a06efce5a774bfeaeb4b1f0cd9477c6d0da6faa` (20 December 2026):
+
+- Ubuntu: 231 pytest tests passed; compile, JS syntax, immutable release
+  archive construction and extracted release audit passed.
+- Windows: 231 pytest tests passed; the PowerShell restore-archive validator
+  passed 21 positive/negative cases; JavaScript syntax check and isolated QA
+  script completed successfully.
+- Chromium: passed with 55 screenshots across 375, 768, 1024, 1280 and
+  1440-pixel viewport widths; no layout issues, console errors or uncaught
+  page errors were reported.
+
+Run:
+https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782
+
+Browser audit artifact:
+https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782/artifacts/17360691697
+
+This is code/CI evidence. It does not certify the live Render deployment:
+the live service is still on the Free plan without a persistent disk or
+health-check path, and the Blueprint adoption plan was blocked by missing
+Render payment information. The persistent-storage guard must remain
+unapplied to the current Free service. A durable-volume migration and
+backup/restore acceptance are still required before deployment.
