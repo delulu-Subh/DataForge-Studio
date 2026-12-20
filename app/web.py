@@ -561,6 +561,56 @@ def start_analysis():
         }), 503
     return jsonify({"job_id":job["id"],"status":"queued","status_url":url_for("api.get_job",job_id=job["id"])}),202
 
+@api.post("/jobs/<job_id>/cancel")
+def cancel_job(job_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        abort(404)
+    repository = repo()
+    job = repository.get_job(job_id)
+    if not job:
+        return jsonify({"error": "job_not_found"}), 404
+    outcome = repository.request_job_cancel(job_id)
+    if outcome is None:
+        return jsonify({"error": "job_not_found"}), 404
+    if outcome not in {"cancelled", "cancelling"}:
+        return jsonify({
+            "error": "job_not_cancellable",
+            "message": f"The job is already {outcome}.",
+            "status": outcome,
+        }), 409
+    return jsonify({"job_id": job_id, "status": outcome}), 202
+
+
+@api.post("/jobs/<job_id>/retry")
+def retry_job(job_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id):
+        abort(404)
+    repository = repo()
+    previous = repository.get_job(job_id)
+    if not previous:
+        return jsonify({"error": "job_not_found"}), 404
+    if previous["status"] not in {"failed", "cancelled"}:
+        return jsonify({
+            "error": "job_not_retryable",
+            "message": "Only failed or cancelled jobs can be resubmitted.",
+        }), 409
+    if not repository.get_dataset(previous["dataset_id"]):
+        return jsonify({"error": "dataset_not_found"}), 404
+    try:
+        new_job = current_app.extensions["dataforge_jobs"].submit_analysis(
+            previous["dataset_id"], previous["config"]
+        )
+    except ActiveJobLimitReached as exc:
+        return jsonify({
+            "error": "too_many_active_jobs",
+            "message": str(exc),
+            "limit": exc.limit,
+        }), 429
+    except JobDispatchError as exc:
+        return jsonify({"error": "job_dispatch_failed", "message": str(exc)}), 503
+    return jsonify({"job_id": new_job["id"], "status": "queued", "retry_of": job_id}), 202
+
+
 @api.get("/jobs/<job_id>")
 def get_job(job_id):
     job=repo().get_job(job_id)

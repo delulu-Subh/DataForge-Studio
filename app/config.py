@@ -74,6 +74,7 @@ class Config:
 
     JOB_WORKERS = _env_int("DATAFORGE_JOB_WORKERS", 2)
     MAX_ACTIVE_JOBS = _env_int("DATAFORGE_MAX_ACTIVE_JOBS", 4)
+    JOB_TIMEOUT_SECONDS = _env_int("DATAFORGE_JOB_TIMEOUT_SECONDS", 900)
 
     HOST = os.environ.get("DATAFORGE_HOST", "127.0.0.1")
     PORT = _env_int("DATAFORGE_PORT", 5000)

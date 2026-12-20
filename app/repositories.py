@@ -155,7 +155,7 @@ class Repository:
             ).fetchone()[0])
 
     def update_job(self, job_id, **fields):
-        allowed = {"status", "progress", "stage", "error"}
+        allowed = {"status", "progress", "stage", "error", "cancel_requested", "started_at", "finished_at"}
         updates = {key: value for key, value in fields.items() if key in allowed}
         if not updates:
             return False
@@ -169,6 +169,39 @@ class Repository:
         with connect(self.database_path) as conn:
             cur = conn.execute(f"UPDATE jobs SET {sql}{where}", params)
             return cur.rowcount == 1
+
+    def request_job_cancel(self, job_id):
+        """Request cooperative cancellation for a queued or running owned job."""
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT status FROM jobs WHERE id=?"
+            params = [job_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            row = conn.execute(sql, params).fetchone()
+            if not row:
+                return None
+            status = row["status"]
+            now = now_iso()
+            if status == "queued":
+                conn.execute(
+                    """UPDATE jobs SET status='cancelled',progress=100,
+                       stage='cancelled',cancel_requested=1,
+                       error='Cancelled by user before execution.',
+                       finished_at=?,updated_at=? WHERE id=?""",
+                    (now, now, job_id),
+                )
+                return "cancelled"
+            if status == "running":
+                conn.execute(
+                    """UPDATE jobs SET cancel_requested=1,
+                       error='Cancellation requested by user.',
+                       updated_at=? WHERE id=?""",
+                    (now, job_id),
+                )
+                return "cancelling"
+            return status
 
     def get_job(self, job_id):
         sql = "SELECT * FROM jobs WHERE id=?"
@@ -258,9 +291,10 @@ class Repository:
             cursor = conn.execute(
                 """UPDATE jobs
                 SET status='completed',progress=100,stage='completed',
-                    error=NULL,updated_at=?
-                WHERE id=? AND dataset_id=?""",
-                (now_iso(), job_id, run["dataset_id"]),
+                    error=NULL,finished_at=?,updated_at=?
+                WHERE id=? AND dataset_id=? AND status='running'
+                  AND cancel_requested=0""",
+                (now_iso(), now_iso(), job_id, run["dataset_id"]),
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("The analysis job disappeared before completion.")

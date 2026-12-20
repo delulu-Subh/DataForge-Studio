@@ -41,6 +41,14 @@ class JobDispatchError(RuntimeError):
     """Raised when a reserved analysis job cannot be accepted by the executor."""
 
 
+class JobStopped(RuntimeError):
+    """Cooperative terminal stop raised at analysis stage boundaries."""
+
+    def __init__(self, status: str, message: str):
+        self.status = status
+        super().__init__(message)
+
+
 class JobManager:
     def __init__(self, app):
         self.app = app
@@ -49,6 +57,25 @@ class JobManager:
             thread_name_prefix="dataforge-analysis",
         )
         self.repository = Repository(app.config["DATABASE_PATH"])
+
+    def _check_job_control(self, repository, job_id):
+        job = repository.get_job(job_id)
+        if not job:
+            raise JobStopped("failed", "Analysis job record no longer exists.")
+        if job["status"] == "cancelled":
+            raise JobStopped("cancelled", job.get("error") or "Analysis cancelled.")
+        if job.get("cancel_requested"):
+            raise JobStopped("cancelled", "Analysis cancelled by user.")
+        timeout_seconds = int(self.app.config.get("JOB_TIMEOUT_SECONDS", 900))
+        started_at = job.get("started_at")
+        if timeout_seconds > 0 and started_at:
+            started = datetime.fromisoformat(started_at)
+            elapsed = (datetime.now(timezone.utc) - started).total_seconds()
+            if elapsed >= timeout_seconds:
+                raise JobStopped(
+                    "timed_out",
+                    f"Analysis exceeded the configured {timeout_seconds}-second execution limit.",
+                )
 
     def submit_analysis(self, dataset_id, config):
         job_id = uuid.uuid4().hex
@@ -104,12 +131,17 @@ class JobManager:
             run_file_published = False
 
             try:
+                self._check_job_control(repo, job_id)
                 repo.update_job(
                     job_id,
                     status="running",
                     progress=5,
                     stage="loading_dataset",
+                    started_at=datetime.now(timezone.utc).isoformat(),
+                    finished_at=None,
+                    error=None,
                 )
+                self._check_job_control(repo, job_id)
                 dataset = repo.get_dataset(dataset_id)
                 if not dataset:
                     raise ValueError("Dataset no longer exists.")
@@ -120,6 +152,7 @@ class JobManager:
                     dataset["extension"],
                     max_rows=current_app.config["MAX_ROWS"],
                 )
+                self._check_job_control(repo, job_id)
                 repo.update_job(job_id, progress=25, stage="profiling_and_analysis")
 
                 from .data.profiling import build_profile
@@ -134,6 +167,7 @@ class JobManager:
                     run_id,
                     current_app.config["MAX_CHART_POINTS"],
                 )
+                self._check_job_control(repo, job_id)
                 repo.update_job(job_id, progress=70, stage="building_report")
 
                 run = {
@@ -151,6 +185,8 @@ class JobManager:
                 run_root = Path(current_app.config["RUN_FOLDER"])
                 report_root.mkdir(parents=True, exist_ok=True)
                 run_root.mkdir(parents=True, exist_ok=True)
+
+                self._check_job_control(repo, job_id)
 
                 # All report exporters write into a hidden, job-specific staging
                 # directory. No route or report listing can discover this folder.
@@ -207,6 +243,8 @@ class JobManager:
                     stream.flush()
                     os.fsync(stream.fileno())
 
+                self._check_job_control(repo, job_id)
+
                 # Promote complete artifacts only after every exporter succeeds.
                 staging_report_dir.rename(final_report_dir)
                 report_published = True
@@ -223,6 +261,8 @@ class JobManager:
                     "xlsx_path": str(final_report_dir / "report.xlsx"),
                     "created_at": report["created_at"],
                 }
+
+                self._check_job_control(repo, job_id)
 
                 # Run metadata, report metadata, and completed job status share
                 # one SQLite transaction. A failed insert cannot leave a run
@@ -252,12 +292,27 @@ class JobManager:
                     _remove_generated_path(final_run_path, current_app.logger, "published run")
 
                 try:
+                    latest_job = repo.get_job(job_id) or {}
+                    stopped_status = (
+                        exc.status if isinstance(exc, JobStopped)
+                        else ("cancelled" if latest_job.get("cancel_requested") else "failed")
+                    )
+                    stop_message = (
+                        str(exc)[:1000]
+                        if isinstance(exc, JobStopped)
+                        else (
+                            "Analysis cancelled by user."
+                            if stopped_status == "cancelled"
+                            else str(exc)[:1000]
+                        )
+                    )
                     repo.update_job(
                         job_id,
-                        status="failed",
+                        status=stopped_status,
                         progress=100,
-                        stage="failed",
-                        error=str(exc)[:1000],
+                        stage=stopped_status,
+                        error=stop_message,
+                        finished_at=datetime.now(timezone.utc).isoformat(),
                     )
                 except Exception:
                     current_app.logger.exception(

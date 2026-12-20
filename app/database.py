@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS jobs (
  owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
  status TEXT NOT NULL,
  progress INTEGER NOT NULL DEFAULT 0, stage TEXT NOT NULL DEFAULT '',
- config_json TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ config_json TEXT NOT NULL, error TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
+ started_at TEXT, finished_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  FOREIGN KEY(dataset_id) REFERENCES datasets(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS analysis_runs (
@@ -93,6 +94,9 @@ def init_db(path):
             owner_declaration = "TEXT REFERENCES users(id) ON DELETE RESTRICT"
             for table in ("datasets", "jobs", "analysis_runs", "reports"):
                 _add_column_if_missing(conn, table, "owner_id", owner_declaration)
+            _add_column_if_missing(conn, "jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
+            _add_column_if_missing(conn, "jobs", "started_at", "TEXT")
+            _add_column_if_missing(conn, "jobs", "finished_at", "TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_datasets_owner_created "
                 "ON datasets(owner_id, created_at DESC, id DESC)"
