@@ -356,6 +356,22 @@ def create_app(test_config: Any = None) -> Flask:
             Path(app.config[key])
             for key in _STORAGE_FOLDER_KEYS
         ]
+        if app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+            import os
+            persistent_root = Path(app.config["PERSISTENT_STORAGE_ROOT"])
+            if not persistent_root.is_dir() or (
+                os.environ.get("RENDER") and not os.path.ismount(str(persistent_root))
+            ):
+                app.logger.warning("Readiness persistent-storage mount probe failed.")
+                return jsonify({
+                    "status": "not_ready",
+                    "checks": {
+                        "storage": "failed",
+                        "persistent_storage": "failed",
+                        "database": "not_checked",
+                    },
+                }), 503
+
         paths.append(Path(app.config["DATABASE_PATH"]).parent)
 
         try:
@@ -425,6 +441,7 @@ def create_app(test_config: Any = None) -> Flask:
                 "status": "ready",
                 "checks": {
                     "storage": "ok",
+                    **({"persistent_storage": "ok"} if app.config.get("REQUIRE_PERSISTENT_STORAGE") else {}),
                     "database": "ok",
                 },
             }
