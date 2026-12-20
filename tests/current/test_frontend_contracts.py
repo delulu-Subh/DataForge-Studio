@@ -184,7 +184,7 @@ def test_unified_workspace_shell_matches_the_reference_design_across_routes():
     base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
     css = (ROOT / "app/web/static/css/app.css").read_text(encoding="utf-8")
 
-    for label in ("Overview", "Datasets", "Explorer", "Reports", "History", "Settings"):
+    for label in ("Overview", "Datasets", "Explorer", "Analysis", "Reports", "History", "Settings"):
         assert label in base
     assert 'class="brand-mark" aria-hidden="true">D</span>' in base
     assert 'class="sidebar-context"' in base
@@ -199,18 +199,62 @@ def test_unified_workspace_shell_matches_the_reference_design_across_routes():
 
 def test_workspace_overview_uses_live_data_and_static_reference_layout():
     home = (ROOT / "app/web/templates/home.html").read_text(encoding="utf-8")
-    base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
+    workspace = (ROOT / "app/web/templates/workspace.html").read_text(encoding="utf-8")
+    partial = (ROOT / "app/web/templates/partials/_workspace_overview.html").read_text(encoding="utf-8")
+    web = (ROOT / "app/web.py").read_text(encoding="utf-8")
 
-    assert "{{ dataset_count|number_format }}" in home
-    assert "{{ report_count|number_format }}" in home
-    assert "d.filename" in home and "d.row_count|number_format" in home
-    assert "r.title" in home and "r.filename" in home
-    assert "Recent datasets" in home and "Recent reports" in home
-    assert "One connected analytical process" in home
-    assert "ambrel-track" not in home
-    assert "fibre-canvas" not in home
-    assert "aria-label=\"Primary navigation\"" in base
-    assert 'id="main-content"' in base
+    assert "{% include 'partials/_workspace_overview.html' %}" in home
+    assert "{% include 'partials/_workspace_overview.html' %}" in workspace
+    assert "{{ dataset_count|number_format }}" in partial
+    assert "{{ report_count|number_format }}" in partial
+    assert "d.filename" in partial and "d.row_count|number_format" in partial
+    assert "r.title" in partial and "r.filename" in partial
+    assert "run.analysis_mode" in partial and "runs[0].created_at" in partial
+    assert "quality_score" in partial and "missing_cells" in partial and "duplicate_rows" in partial
+    assert 'def workspace_page()' in web and '"/workspace"' in web
+    assert 'url_for(\'pages.workspace_page\')' in home
+    assert "No datasets yet" in partial and "No reports generated" in partial
+
+
+def test_cinematic_homepage_contains_seven_reversible_story_scenes_and_real_links():
+    home = (ROOT / "app/web/templates/home.html").read_text(encoding="utf-8")
+    expected = ("hero", "data", "brush", "beam", "hourglass", "iris", "dashboard")
+    for scene in expected:
+        assert f'data-story-panel="{scene}"' in home
+    for label in ("OVERVIEW", "PLATFORM", "CAPABILITIES", "WORKSPACE", "REPORTS"):
+        assert label in home
+    for route in ("pages.workspace_page", "pages.datasets_page", "pages.reports_page", "pages.history_page", "pages.settings_page"):
+        assert route in home
+    assert "{{ explorer_href }}" in home and "{{ analysis_href }}" in home
+    for capability in ("DATA QUALITY", "MISSING VALUES", "STATISTICAL TESTING", "OUTLIER REVIEW", "HISTORICAL"):
+        assert capability in home
+    assert "forecast" in home.lower()
+    assert "Parquet" in home
+    assert "<script nonce=" not in home and "<style" not in home
+    assert "fibre-story.js" in home
+
+
+def test_fibre_engine_uses_webgl2_smoothing_visibility_and_reduced_motion():
+    script = (ROOT / "app/web/static/js/fibre-story.js").read_text(encoding="utf-8")
+    assert 'getContext("webgl2"' in script
+    assert "blendFunc(gl.ONE,gl.ONE)" in script
+    assert "devicePixelRatio||1,mobile?1.15:1.6" in script
+    assert "Math.exp(-dt/125)" in script
+    assert "IntersectionObserver" in script
+    assert "visibilitychange" in script
+    assert "prefers-reduced-motion: reduce" in script
+    assert "fibre-webgl-fallback" in script
+    for method in ("fan(", "wall(", "brush(", "beam(", "hourglass(", "tube(", "iris("):
+        assert method in script
+    assert "cancelAnimationFrame" in script
+
+
+def test_operational_navigation_exposes_analysis_as_a_real_dataset_route():
+    base = (ROOT / "app/web/templates/base.html").read_text(encoding="utf-8")
+    assert "pages.analysis_page" in base
+    assert "<span>Analysis</span>" in base
+    assert 'aria-label="Workspace"' in base
+    assert 'aria-current="page"' in base
 
 
 def test_all_operational_templates_inherit_the_same_visual_shell():

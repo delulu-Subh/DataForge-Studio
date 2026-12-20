@@ -54,3 +54,8 @@ authentication/ownership remediation before making those claims.
 
 The Render Blueprint uses a paid `0.5c-512mb` service and persistent disk.
 The SQLite/local-filesystem configuration is intentionally single-instance.
+
+
+## Premium experience redesign
+
+The premium experience implementation is being developed on `feature/dataforge-premium-experience`. It is not part of the production baseline until the branch's regression and browser UI-audit jobs pass, the change is merged, and Render reports the corresponding commit as live. See `docs/PREMIUM_EXPERIENCE.md` for the intended integration and verification boundaries.

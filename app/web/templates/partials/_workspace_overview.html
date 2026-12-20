@@ -1,0 +1,166 @@
+{#
+  Shared, live-data workspace summary.
+  Used by /workspace and the final WebGL story scene; all values come from Flask.
+#}
+<div class="forge-dash-main workspace-overview-content">
+  <div class="forge-dash-top">
+    <div>
+      <span class="forge-dash-kicker">DATA ANALYSIS WORKSPACE</span>
+      <h2>Workspace overview</h2>
+      <p>Your recent datasets and generated reports.</p>
+    </div>
+    <a class="forge-dash-upload" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">＋</span> Upload dataset</a>
+  </div>
+
+  <section class="forge-kpis" aria-label="Current workspace metrics">
+    <article class="forge-kpi">
+      <span>UPLOADED DATASETS</span>
+      <strong>{{ dataset_count|number_format }}</strong>
+      <small>Available in this workspace</small>
+      <i class="kpi-spark" aria-hidden="true"></i>
+    </article>
+    <article class="forge-kpi">
+      <span>GENERATED REPORTS</span>
+      <strong>{{ report_count|number_format }}</strong>
+      <small>Saved analysis outputs</small>
+      <i class="kpi-spark spark-b" aria-hidden="true"></i>
+    </article>
+    <article class="forge-kpi">
+      <span>AVAILABLE ANALYSIS MODES</span>
+      <strong>02</strong>
+      <small>Automatic + Custom</small>
+      <i class="kpi-spark spark-c" aria-hidden="true"></i>
+    </article>
+    <article class="forge-kpi">
+      <span>LATEST ANALYSIS</span>
+      <strong class="forge-kpi-date">{% if runs %}{{ runs[0].created_at[:10] }}{% else %}—{% endif %}</strong>
+      <small>{% if runs %}Most recent saved run{% else %}No analysis activity yet{% endif %}</small>
+    </article>
+  </section>
+
+  <div class="forge-dash-grid">
+    <section class="forge-dash-card" aria-labelledby="recent-datasets-title">
+      <div class="forge-card-head">
+        <div><span>WORKSPACE CONTENT</span><h3 id="recent-datasets-title">Recent datasets</h3></div>
+        <a href="{{ url_for('pages.datasets_page') }}">View all →</a>
+      </div>
+      {% if datasets %}
+        <div class="forge-items">
+          {% for d in datasets[:4] %}
+          <a class="forge-item" href="{{ url_for('pages.dataset_page', dataset_id=d.id) }}">
+            <span class="forge-file-mark">{{ d.extension|upper }}</span>
+            <span class="forge-item-copy">
+              <strong>{{ d.filename }}</strong>
+              <small>{{ d.row_count|number_format }} rows <b>·</b> {{ d.column_count|number_format }} columns</small>
+            </span>
+            <span class="forge-item-arrow" aria-hidden="true">↗</span>
+          </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="forge-empty">
+          <span aria-hidden="true">↥</span>
+          <strong>No datasets yet</strong>
+          <p>Upload a table to start profiling and exploration.</p>
+          <a href="{{ url_for('pages.datasets_page') }}">Upload first dataset →</a>
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="forge-dash-card" aria-labelledby="recent-reports-title">
+      <div class="forge-card-head">
+        <div><span>ANALYSIS OUTPUT</span><h3 id="recent-reports-title">Recent reports</h3></div>
+        <a href="{{ url_for('pages.reports_page') }}">View all →</a>
+      </div>
+      {% if reports %}
+        <div class="forge-items">
+          {% for r in reports[:4] %}
+          <a class="forge-item" href="{{ url_for('pages.report_page', run_id=r.run_id) }}">
+            <span class="forge-report-mark" aria-hidden="true">▧</span>
+            <span class="forge-item-copy">
+              <strong>{{ r.title }}</strong>
+              <small>{{ r.filename }} <b>·</b> {{ r.created_at[:10] }}</small>
+            </span>
+            <span class="forge-item-arrow" aria-hidden="true">↗</span>
+          </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="forge-empty">
+          <span aria-hidden="true">▧</span>
+          <strong>No reports generated</strong>
+          <p>Completed analyses will appear here as saved reports.</p>
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="forge-dash-card" aria-labelledby="recent-activity-title">
+      <div class="forge-card-head">
+        <div><span>ANALYTICAL ACTIVITY</span><h3 id="recent-activity-title">Recent activity</h3></div>
+        <a href="{{ url_for('pages.history_page') }}">History →</a>
+      </div>
+      {% if runs %}
+        <div class="forge-items">
+          {% for run in runs[:4] %}
+          <a class="forge-item" href="{{ url_for('pages.history_page') }}">
+            <span class="forge-file-mark" aria-hidden="true">R</span>
+            <span class="forge-item-copy">
+              <strong>{{ run.analysis_mode|title }} analysis</strong>
+              <small>{{ run.created_at[:10] }} <b>·</b> Saved analysis run</small>
+            </span>
+            <span class="forge-item-arrow" aria-hidden="true">↗</span>
+          </a>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="forge-empty">
+          <span aria-hidden="true">◷</span>
+          <strong>No analysis activity yet</strong>
+          <p>Saved runs will appear here after an analysis is completed.</p>
+        </div>
+      {% endif %}
+    </section>
+
+    <section class="forge-dash-card" aria-labelledby="quality-overview-title">
+      <div class="forge-card-head">
+        <div><span>PROFILE SNAPSHOT</span><h3 id="quality-overview-title">Data quality overview</h3></div>
+        {% if datasets %}<a href="{{ url_for('pages.dataset_page', dataset_id=datasets[0].id) }}">Open profile →</a>{% endif %}
+      </div>
+      {% if datasets and datasets[0].profile.get('quality_score') is not none %}
+        <div class="quality-snapshot">
+          <div class="quality-snapshot-score">
+            <strong>{{ datasets[0].profile.get('quality_score')|display_value }}<small>/100</small></strong>
+            <span>Heuristic score</span>
+          </div>
+          <div class="quality-snapshot-metrics">
+            <div><strong>{{ datasets[0].profile.get('missing_cells', 0)|number_format }}</strong><small>Missing cells</small></div>
+            <div><strong>{{ datasets[0].profile.get('duplicate_rows', 0)|number_format }}</strong><small>Duplicate rows</small></div>
+          </div>
+          <p class="forge-quality-note">Latest dataset: {{ datasets[0].filename }}. The score is a disclosed heuristic, not a certification.</p>
+        </div>
+      {% else %}
+        <div class="forge-empty">
+          <span aria-hidden="true">◌</span>
+          <strong>Profile data unavailable</strong>
+          <p>Upload a dataset to calculate missingness, duplicates and the disclosed quality heuristic.</p>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="forge-dash-bottom" aria-label="DataForge analytical workflow">
+    <div class="forge-pipeline-title">
+      <span>THE DATAFORGE WORKFLOW</span>
+      <strong>One connected analytical process</strong>
+    </div>
+    <div class="forge-pipeline">
+      <div><i>01</i><span><b>Profile</b><small>Understand structure and quality</small></span></div>
+      <span class="forge-pipeline-arrow" aria-hidden="true">→</span>
+      <div><i>02</i><span><b>Explore</b><small>Inspect columns and relationships</small></span></div>
+      <span class="forge-pipeline-arrow" aria-hidden="true">→</span>
+      <div><i>03</i><span><b>Analyse</b><small>Calculate results and evidence</small></span></div>
+      <span class="forge-pipeline-arrow" aria-hidden="true">→</span>
+      <div><i>04</i><span><b>Report</b><small>Preserve and export findings</small></span></div>
+    </div>
+  </section>
+</div>
