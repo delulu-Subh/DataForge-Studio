@@ -57,6 +57,31 @@ jobs:
           PY
           python scripts/release_audit.py --root /tmp/dataforge-release/extracted/DATAFORGE
 
+  windows-qa:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set up Node.js for JavaScript syntax validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check JavaScript syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem app/web/static/js/*.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Run isolated PowerShell and Windows regression QA
+        shell: pwsh
+        run: .\scripts\run_qa_windows.ps1 -SkipBrowserAudit
+
   ui-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 25
