@@ -1,97 +1,184 @@
 {% extends 'base.html' %}
-{% block title %}Workspace overview · DataForge Studio{% endblock %}
+{% block title %}DataForge Studio · Intelligence in Motion{% endblock %}
 {% block content %}
-<section class="page-heading overview-heading">
-  <div>
-    <span class="eyebrow">DATA ANALYSIS WORKSPACE</span>
-    <h1>Workspace overview</h1>
-    <p>Your recent datasets and generated reports.</p>
-  </div>
-</section>
+<div id="ambrel-track" class="experience-track">
+  <section id="overview" class="ambrel-stage" aria-label="DataForge Studio cinematic overview">
+    <canvas id="fibre-canvas" class="fibre-canvas" aria-hidden="true"></canvas>
+    <div class="ambrel-vignette" aria-hidden="true"></div>
+    <div class="ambrel-grain" aria-hidden="true"></div>
 
-<section class="metric-grid overview-metrics" aria-label="Workspace summary">
-  <article class="metric-card overview-metric">
-    <span>UPLOADED DATASETS</span>
-    <strong>{{ dataset_count|number_format }}</strong>
-    <small>Available in this workspace</small>
-    <i class="overview-arc" aria-hidden="true"></i>
-  </article>
-  <article class="metric-card overview-metric">
-    <span>GENERATED REPORTS</span>
-    <strong>{{ report_count|number_format }}</strong>
-    <small>Saved analysis outputs</small>
-    <i class="overview-arc" aria-hidden="true"></i>
-  </article>
-  <article class="metric-card overview-metric">
-    <span>ANALYSIS MODES</span>
-    <strong>02</strong>
-    <small>Automatic + Custom</small>
-    <i class="overview-arc" aria-hidden="true"></i>
-  </article>
-</section>
+    <header class="ambrel-nav">
+      <a class="ambrel-brand" href="#overview" aria-label="DataForge Studio overview">
+        <span class="ambrel-mark" aria-hidden="true"><span class="ambrel-mark-core">D</span></span>
+        <span>DataForge<small>STUDIO</small></span>
+      </a>
+      <nav class="ambrel-links" aria-label="Main navigation">
+        <a href="#overview" aria-current="page">OVERVIEW</a>
+        <a href="#platform">PLATFORM</a>
+        <a href="#capabilities">CAPABILITIES</a>
+        <a href="{{ url_for('pages.workspace_page') }}">WORKSPACE</a>
+        <a href="{{ url_for('pages.reports_page') }}">REPORTS</a>
+      </nav>
+      <a class="ambrel-nav-cta" href="{{ url_for('pages.workspace_page') }}">OPEN WORKSPACE <span aria-hidden="true">↗</span></a>
+    </header>
 
-<div class="two-column overview-content-grid">
-  <section class="panel overview-panel">
-    <div class="panel-heading overview-panel-heading">
-      <div><span class="eyebrow">WORKSPACE CONTENT</span><h3>Recent datasets</h3></div>
-      <a class="text-button" href="{{ url_for('pages.datasets_page') }}">View all →</a>
+    <div class="story-copy hero-copy" data-story-panel="hero" aria-hidden="false">
+      <p class="story-eyebrow"><span aria-hidden="true"></span> DATA INTELLIGENCE PLATFORM</p>
+      <h1>Turn Raw Data Into<br>Clear Intelligence.</h1>
+      <p class="story-lede">From dataset profiling to statistical analysis and evidence-backed reporting, DataForge Studio brings your analytical workflow into one connected workspace.</p>
+      <div class="story-actions">
+        <a class="story-button story-button-light" href="{{ url_for('pages.workspace_page') }}">EXPLORE WORKSPACE <span class="story-plus" aria-hidden="true">↗</span></a>
+        <a class="story-button story-button-dark" href="#platform">DISCOVER THE PLATFORM <span aria-hidden="true">→</span></a>
+      </div>
+      <p class="story-note">PROFILE · EXPLORE · ANALYSE · REPORT</p>
     </div>
-    {% if datasets %}
-      <div class="overview-record-list">
-        {% for d in datasets %}
-        <a class="overview-record" href="{{ url_for('pages.dataset_page',dataset_id=d.id) }}">
-          <span class="overview-file-mark">{{ d.extension|upper }}</span>
-          <span class="overview-record-copy"><strong>{{ d.filename }}</strong><small>{{ d.row_count|number_format }} rows · {{ d.column_count }} columns</small></span>
-          <span class="overview-record-arrow" aria-hidden="true">↗</span>
-        </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="overview-empty">
-        <span class="overview-empty-symbol" aria-hidden="true">↥</span>
-        <strong>No datasets yet</strong>
-        <p>Upload a dataset to start profiling and analysis.</p>
-        <a href="{{ url_for('pages.datasets_page') }}">Upload first dataset →</a>
-      </div>
-    {% endif %}
-  </section>
 
-  <section class="panel overview-panel">
-    <div class="panel-heading overview-panel-heading">
-      <div><span class="eyebrow">ANALYSIS OUTPUT</span><h3>Recent reports</h3></div>
-      <a class="text-button" href="{{ url_for('pages.reports_page') }}">View all →</a>
+    <div class="story-copy data-copy" data-story-panel="data" aria-hidden="true" inert>
+      <p class="story-eyebrow"><span aria-hidden="true"></span> 02 / UNDERSTAND YOUR DATA</p>
+      <h2>Every Dataset Has<br>A Story Worth Finding.</h2>
+      <p class="story-lede">Inspect structure, column roles, missingness, duplicates and distributions before choosing what to investigate.</p>
+      <div class="story-chip-row" aria-label="Dataset profile signals">
+        <span class="story-chip">SCHEMA</span>
+        <span class="story-chip">DATA QUALITY</span>
+        <span class="story-chip">MISSING VALUES</span>
+        <span class="story-chip">DISTRIBUTIONS</span>
+        <span class="story-chip">RELATIONSHIPS</span>
+      </div>
     </div>
-    {% if reports %}
-      <div class="overview-record-list">
-        {% for r in reports %}
-        <a class="overview-record" href="{{ url_for('pages.report_page',run_id=r.run_id) }}">
-          <span class="overview-report-mark" aria-hidden="true">▧</span>
-          <span class="overview-record-copy"><strong>{{ r.title }}</strong><small>{{ r.filename }} · {{ r.created_at[:10] }}</small></span>
-          <span class="overview-record-arrow" aria-hidden="true">↗</span>
+
+    <div class="story-copy brush-copy" data-story-panel="brush" aria-hidden="true" inert>
+      <p class="story-eyebrow"><span aria-hidden="true"></span> 03 / THE ANALYTICAL BRUSH</p>
+      <h2>From Raw Records<br>To Meaningful Evidence.</h2>
+      <p class="story-lede">Move from profiling into exploratory comparisons, statistical tests and review-oriented outlier flags—each grounded in calculated results.</p>
+      <div class="story-chip-row" aria-label="Available analytical methods">
+        <span class="story-chip">DATA PROFILING</span>
+        <span class="story-chip">EXPLORATORY ANALYSIS</span>
+        <span class="story-chip">STATISTICAL TESTING</span>
+        <span class="story-chip">OUTLIER REVIEW</span>
+      </div>
+    </div>
+
+    <div class="story-copy beam-copy" data-story-panel="beam" aria-hidden="true" inert>
+      <p class="story-eyebrow"><span aria-hidden="true"></span> 04 / THE ANALYTICAL BEAM</p>
+      <h2>One Connected<br>Analytical Workflow.</h2>
+      <div class="story-process" aria-label="Four connected workflow steps">
+        <div><i>01</i><span><b>PROFILE</b><small>Understand the source</small></span></div>
+        <div><i>02</i><span><b>EXPLORE</b><small>Inspect patterns</small></span></div>
+        <div><i>03</i><span><b>ANALYSE</b><small>Calculate evidence</small></span></div>
+        <div><i>04</i><span><b>REPORT</b><small>Preserve findings</small></span></div>
+      </div>
+    </div>
+
+    <div class="story-copy hourglass-copy story-centered" data-story-panel="hourglass" aria-hidden="true" inert>
+      <p class="story-eyebrow"><span aria-hidden="true"></span> 05 / FOCUS THE SIGNAL</p>
+      <h2>Complexity,<br>Made Clear.</h2>
+      <p class="story-lede">Bring large, varied tables into a focused view of the observations, comparisons and limitations that matter.</p>
+    </div>
+
+    <div class="story-copy iris-copy story-centered" data-story-panel="iris" aria-hidden="true" inert>
+      <p class="story-eyebrow"><span aria-hidden="true"></span> 06 / FROM SIGNAL TO WORKSPACE</p>
+      <h2>Keep the Evidence.<br>Move the Work Forward.</h2>
+      <p class="story-lede">Your source data, analysis history and reports stay connected in one practical workspace.</p>
+    </div>
+
+    <div class="forge-dashboard" data-story-panel="dashboard" aria-label="Live DataForge workspace overview" aria-hidden="true" inert>
+      <aside class="forge-dash-side" aria-label="Workspace preview navigation">
+        <a class="forge-dash-brand" href="{{ url_for('pages.workspace_page') }}">
+          <span class="forge-dash-symbol" aria-hidden="true">D</span>
+          <span>DataForge<small>STUDIO</small></span>
         </a>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="overview-empty">
-        <span class="overview-empty-symbol" aria-hidden="true">▧</span>
-        <strong>No reports generated</strong>
-        <p>Completed analyses will appear here as reports.</p>
-      </div>
-    {% endif %}
+        <span class="forge-dash-label">WORKSPACE</span>
+        <a class="forge-dash-nav active" href="{{ url_for('pages.workspace_page') }}"><span aria-hidden="true">◈</span>Overview</a>
+        <a class="forge-dash-nav" href="{{ url_for('pages.datasets_page') }}"><span aria-hidden="true">▤</span>Datasets</a>
+        <a class="forge-dash-nav" href="{{ explorer_href }}"><span aria-hidden="true">⌘</span>Explorer</a>
+        <a class="forge-dash-nav" href="{{ analysis_href }}"><span aria-hidden="true">⌁</span>Analysis</a>
+        <a class="forge-dash-nav" href="{{ url_for('pages.reports_page') }}"><span aria-hidden="true">▧</span>Reports</a>
+        <a class="forge-dash-nav" href="{{ url_for('pages.history_page') }}"><span aria-hidden="true">◷</span>History</a>
+        <a class="forge-dash-nav" href="{{ url_for('pages.settings_page') }}"><span aria-hidden="true">⚙</span>Settings</a>
+        <div class="forge-dash-side-foot"><i aria-hidden="true"></i>Workspace ready</div>
+      </aside>
+      {% include 'partials/_workspace_overview.html' %}
+    </div>
+
+    <a class="ambrel-scroll-cue" href="#platform"><span aria-hidden="true"></span> SCROLL TO EXPLORE</a>
+    <div class="ambrel-progress" aria-hidden="true"><span id="ambrel-progress-bar"></span></div>
   </section>
 </div>
 
-<section class="panel overview-workflow" aria-label="DataForge workflow">
-  <div class="overview-workflow-intro">
-    <span class="eyebrow">THE DATAFORGE WORKFLOW</span>
-    <strong>One connected analytical process</strong>
-  </div>
-  <div class="overview-workflow-steps">
-    <div class="overview-workflow-step"><i>01</i><span><b>Profile</b><small>Understand the dataset</small></span></div>
-    <span class="overview-workflow-arrow" aria-hidden="true">→</span>
-    <div class="overview-workflow-step"><i>02</i><span><b>Analyse</b><small>Inspect patterns and evidence</small></span></div>
-    <span class="overview-workflow-arrow" aria-hidden="true">→</span>
-    <div class="overview-workflow-step"><i>03</i><span><b>Report</b><small>Preserve and export findings</small></span></div>
+<section id="platform" class="showcase-section platform-showcase">
+  <div class="showcase-shell">
+    <div class="showcase-heading">
+      <div>
+        <p class="showcase-eyebrow">THE DATAFORGE PLATFORM</p>
+        <h2>One workspace.<br><em>Every analytical step.</em></h2>
+      </div>
+      <p class="showcase-lede">A practical environment for understanding tabular data, exploring its relationships, reviewing statistical evidence and preserving the work in reusable reports.</p>
+    </div>
+    <div class="platform-rail">
+      <div class="platform-rail-item"><span>01</span><strong>INGEST</strong><small>Bring in structured files</small></div>
+      <div class="platform-rail-item"><span>02</span><strong>PROFILE</strong><small>Understand quality and schema</small></div>
+      <div class="platform-rail-item"><span>03</span><strong>INVESTIGATE</strong><small>Explore and test relationships</small></div>
+      <div class="platform-rail-item"><span>04</span><strong>REPORT</strong><small>Export evidence and context</small></div>
+    </div>
   </div>
 </section>
+
+<section id="capabilities" class="showcase-section capabilities-showcase">
+  <div class="showcase-shell">
+    <div class="showcase-section-heading">
+      <div>
+        <p class="showcase-eyebrow">REAL PRODUCT CAPABILITIES</p>
+        <h2>Built around the work<br>analysts actually do.</h2>
+      </div>
+      <p>Each capability maps to an existing DataForge workflow. The platform reports calculated results; it does not invent predictions or replace analyst judgement.</p>
+    </div>
+    <div class="capability-grid">
+      <article class="capability-card">
+        <span class="capability-index">01 / SOURCE</span>
+        <h3>Dataset intelligence</h3>
+        <p>Import supported tabular files, inspect schema and inferred roles, and review missing values, non-finite values, duplicates and a disclosed data-quality heuristic.</p>
+        <div class="capability-tags"><span>CSV / TSV</span><span>JSON / JSONL</span><span>Excel</span><span>Parquet*</span></div>
+      </article>
+      <article class="capability-card">
+        <span class="capability-index">02 / EXPLORE</span>
+        <h3>Data exploration</h3>
+        <p>Preview records with server-side pagination, global search, typed filters, sorting, column visibility, pinning and ordering.</p>
+        <div class="capability-tags"><span>SEARCH</span><span>FILTER</span><span>SORT</span><span>CSV VIEW EXPORT</span></div>
+      </article>
+      <article class="capability-card">
+        <span class="capability-index">03 / ANALYSE</span>
+        <h3>Analytical intelligence</h3>
+        <p>Run descriptive summaries, group comparisons, Pearson and Spearman correlations, supported statistical tests, outlier review and historical descriptive analysis.</p>
+        <div class="capability-tags"><span>STATISTICS</span><span>EDA</span><span>OUTLIERS</span><span>HISTORICAL</span></div>
+      </article>
+      <article class="capability-card">
+        <span class="capability-index">04 / REPORT</span>
+        <h3>Evidence-backed reporting</h3>
+        <p>Review findings with sample sizes and source evidence, charts, methodology, warnings and limitations. Export reports and structured result tables.</p>
+        <div class="capability-tags"><span>HTML</span><span>PDF</span><span>EXCEL</span><span>JSON / CSV</span></div>
+      </article>
+      <article class="capability-card capability-card-wide">
+        <span class="capability-index">05 / CONTINUITY</span>
+        <h3>A workspace that remembers the work</h3>
+        <p>Keep uploaded datasets, saved analysis runs and generated reports connected. Reopen previous outputs, revisit the source dataset and export the results again.</p>
+        <div class="capability-tags"><span>DATASET LIBRARY</span><span>ANALYSIS HISTORY</span><span>SAVED REPORTS</span></div>
+      </article>
+    </div>
+    <p class="capability-footnote">* Parquet, Feather, Arrow and XLS support depends on the corresponding optional reader being installed. Historical analysis is descriptive, not forecasting; outlier flags are for review and do not modify source records.</p>
+  </div>
+</section>
+
+<section class="showcase-cta" aria-labelledby="showcase-cta-title">
+  <div class="showcase-cta-inner">
+    <p class="showcase-eyebrow">DATAFORGE STUDIO / INTELLIGENCE IN MOTION</p>
+    <h2 id="showcase-cta-title">Make the next decision<br><em>with clearer evidence.</em></h2>
+    <div class="story-actions">
+      <a class="story-button story-button-light" href="{{ url_for('pages.workspace_page') }}">OPEN WORKSPACE <span class="story-plus" aria-hidden="true">↗</span></a>
+      <a class="story-button story-button-dark" href="{{ url_for('pages.reports_page') }}">EXPLORE REPORTS <span aria-hidden="true">→</span></a>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/fibre-story.js') }}" defer></script>
 {% endblock %}
