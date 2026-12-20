@@ -26,7 +26,7 @@
 
     <nav class="ambrel-links" aria-label="Main navigation">
       <a href="{{ url_for('pages.datasets_page') }}">PRODUCT</a>
-      <a href="{{ url_for('pages.explorer_page') }}">FEATURES <span>+</span></a>
+      <a href="{{ url_for('pages.datasets_page') }}">FEATURES <span>+</span></a>
       <a href="{{ url_for('pages.reports_page') }}">SOLUTIONS</a>
       <a href="#df-dashboard" data-story-target="18">WORKSPACE</a>
     </nav>
@@ -49,7 +49,7 @@
     <p class="story-eyebrow"><span aria-hidden="true"></span> ABOUT THE PLATFORM</p>
     <h2>One workspace.<br>Every stage of analysis.</h2>
     <p class="story-lede">Bring datasets into one coherent workflow. Inspect structure and data quality, explore the records, configure analysis and preserve the results in a reproducible report.</p>
-    <a class="story-inline-link" href="{{ url_for('pages.explorer_page') }}">EXPLORE THE DATA EXPLORER <span aria-hidden="true">→</span></a>
+    <a class="story-inline-link" href="{{ url_for('pages.datasets_page') }}">EXPLORE THE DATA EXPLORER <span aria-hidden="true">→</span></a>
   </section>
 
   <section class="story-copy solution-copy" data-story-panel="solution" aria-hidden="true" inert>
@@ -64,7 +64,7 @@
       <span class="forge-dash-label">WORKSPACE</span>
       <a class="forge-dash-nav active" href="{{ url_for('pages.home') }}"><span>◈</span> Overview</a>
       <a class="forge-dash-nav" href="{{ url_for('pages.datasets_page') }}"><span>▤</span> Datasets</a>
-      <a class="forge-dash-nav" href="{{ url_for('pages.explorer_page') }}"><span>⌘</span> Explorer</a>
+      <a class="forge-dash-nav" href="{{ url_for('pages.datasets_page') }}"><span>⌘</span> Explorer</a>
       <a class="forge-dash-nav" href="{{ url_for('pages.reports_page') }}"><span>▧</span> Reports</a>
       <a class="forge-dash-nav" href="{{ url_for('pages.history_page') }}"><span>◷</span> History</a>
       <div class="forge-dash-side-foot"><i></i> Workspace ready</div>
