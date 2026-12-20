@@ -121,6 +121,30 @@ def test_required_persistent_storage_rejects_instance_outside_volume(isolated_ap
 
 
 
+def _mounted_volume_app_config(storage_root, **overrides):
+    instance = storage_root / "instance"
+    configuration = {
+        "PERSISTENT_STORAGE_ROOT": str(storage_root),
+        "INSTANCE_DIR": str(instance),
+        "DATABASE_PATH": str(instance / "database" / "dataforge.sqlite3"),
+        "REQUIRE_PERSISTENT_STORAGE": True,
+        "UPLOAD_FOLDER": str(instance / "uploads"),
+        "DATASET_FOLDER": str(instance / "datasets"),
+        "PROFILE_FOLDER": str(instance / "profiles"),
+        "RUN_FOLDER": str(instance / "analysis_runs"),
+        "REPORT_FOLDER": str(instance / "reports"),
+        "EXPORT_FOLDER": str(instance / "exports"),
+        "CHART_FOLDER": str(instance / "charts"),
+        "TEMP_FOLDER": str(instance / "temporary"),
+        "LOG_FOLDER": str(instance / "logs"),
+        "MODEL_REGISTRY_FOLDER": str(instance / "model_registry"),
+        "BATCH_INFERENCE_FOLDER": str(instance / "batch_inference"),
+        "ADVANCED_WORKSPACE_FOLDER": str(instance / "advanced_workspaces"),
+    }
+    configuration.update(overrides)
+    return configuration
+
+
 def test_required_persistent_storage_rejects_database_outside_volume(
     isolated_app_factory, tmp_path, monkeypatch
 ):
@@ -129,16 +153,13 @@ def test_required_persistent_storage_rejects_database_outside_volume(
 
     storage_root = tmp_path / "mounted-volume"
     storage_root.mkdir()
-    instance = storage_root / "instance"
     monkeypatch.setattr(os.path, "ismount", lambda _path: True)
 
     with pytest.raises(RuntimeError, match="DATABASE_PATH must be located underneath"):
-        isolated_app_factory({
-            "PERSISTENT_STORAGE_ROOT": str(storage_root),
-            "INSTANCE_DIR": str(instance),
-            "DATABASE_PATH": str(tmp_path / "ephemeral" / "database.sqlite3"),
-            "REQUIRE_PERSISTENT_STORAGE": True,
-        })
+        isolated_app_factory(_mounted_volume_app_config(
+            storage_root,
+            DATABASE_PATH=str(tmp_path / "ephemeral" / "database.sqlite3"),
+        ))
 
 
 def test_required_persistent_storage_rejects_folder_outside_volume(
@@ -149,13 +170,10 @@ def test_required_persistent_storage_rejects_folder_outside_volume(
 
     storage_root = tmp_path / "mounted-volume"
     storage_root.mkdir()
-    instance = storage_root / "instance"
     monkeypatch.setattr(os.path, "ismount", lambda _path: True)
 
     with pytest.raises(RuntimeError, match="UPLOAD_FOLDER must be located underneath"):
-        isolated_app_factory({
-            "PERSISTENT_STORAGE_ROOT": str(storage_root),
-            "INSTANCE_DIR": str(instance),
-            "UPLOAD_FOLDER": str(tmp_path / "ephemeral-uploads"),
-            "REQUIRE_PERSISTENT_STORAGE": True,
-        })
+        isolated_app_factory(_mounted_volume_app_config(
+            storage_root,
+            UPLOAD_FOLDER=str(tmp_path / "ephemeral-uploads"),
+        ))
