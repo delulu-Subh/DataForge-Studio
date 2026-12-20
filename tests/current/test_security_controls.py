@@ -80,6 +80,58 @@ def test_basic_access_requires_https_and_valid_credentials(isolated_app_factory)
     assert response.status_code == 200
 
 
+def test_basic_mode_readiness_exception_is_opt_in_and_limited_to_get_ready(
+    isolated_app_factory,
+):
+    password = "a-strong-test-password-with-32-chars"
+
+    enabled_app = _test_app(
+        isolated_app_factory,
+        ACCESS_MODE="basic",
+        ACCESS_USERNAME="dataforge",
+        ACCESS_PASSWORD=password,
+        HEALTHCHECK_AUTH_EXEMPT=True,
+    )
+    client = enabled_app.test_client()
+
+    # The platform probe can reach readiness without Basic credentials or HTTPS.
+    readiness = client.get(
+        "/ready",
+        base_url="http://dataforge.test",
+        environ_base={"REMOTE_ADDR": "198.51.100.10"},
+    )
+    assert readiness.status_code == 200, readiness.get_data(as_text=True)
+    assert readiness.get_json()["status"] == "ready"
+    assert readiness.get_json()["checks"] == {
+        "storage": "ok",
+        "database": "ok",
+    }
+
+    # The exception must not weaken ordinary application routes or /health.
+    for path in ("/health", "/datasets"):
+        protected = client.get(path, base_url="https://dataforge.test")
+        assert protected.status_code == 401
+        assert "WWW-Authenticate" in protected.headers
+
+    # Only GET is exempt; a state-changing method is still authenticated.
+    non_get = client.post("/ready", base_url="https://dataforge.test")
+    assert non_get.status_code == 401
+
+    # Without the explicit setting, even GET /ready remains protected.
+    disabled_app = _test_app(
+        isolated_app_factory,
+        ACCESS_MODE="basic",
+        ACCESS_USERNAME="dataforge",
+        ACCESS_PASSWORD=password,
+        HEALTHCHECK_AUTH_EXEMPT=False,
+    )
+    disabled_probe = disabled_app.test_client().get(
+        "/ready",
+        base_url="https://dataforge.test",
+    )
+    assert disabled_probe.status_code == 401
+
+
 def test_production_fails_closed_without_strong_secret(isolated_app_factory):
     with pytest.raises(RuntimeError, match="DATAFORGE_SECRET_KEY"):
         isolated_app_factory({

@@ -91,10 +91,14 @@ is intentionally loopback-only.
   probe against the configured database.
 - A readiness failure returns HTTP 503 without disclosing filesystem paths.
 
-Both endpoints are protected by the configured access mode. In production,
-monitoring must use HTTPS and the configured Basic credentials. Readiness does
-not prove that every optional file reader or a complete upload/analysis/report
-workflow is healthy; those require workflow-specific checks.
+By default, both endpoints are protected by the configured access mode.
+The Render Blueprint explicitly enables a narrowly scoped exception:
+`DATAFORGE_HEALTHCHECK_AUTH_EXEMPT=1` permits only unauthenticated `GET /ready`
+so Render can probe service readiness. `/health` and all other application
+routes remain protected by Basic Authentication. Non-Render production
+deployments keep this exception disabled unless explicitly configured.
+Readiness does not prove that every optional file reader or a complete
+upload/analysis/report workflow is healthy; those require workflow-specific checks.
 
 ## 5. Logs
 

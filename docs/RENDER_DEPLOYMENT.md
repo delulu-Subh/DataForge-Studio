@@ -11,7 +11,7 @@ managed HTTPS load balancer.
 - **WSGI server:** Gunicorn, bound to `0.0.0.0:$PORT` as required by Render.
 - **Health check:** Render polls `/ready`, which verifies writable persistent storage and SQLite readiness.
 - **TLS:** terminated by Render; the application trusts one forwarded proxy hop.
-- **Authentication:** HTTP Basic Authentication is required for all application routes.
+- **Authentication:** HTTP Basic Authentication protects application routes. The only exception is the unauthenticated `GET /ready` platform probe, enabled by `DATAFORGE_HEALTHCHECK_AUTH_EXEMPT=1`.
 - **Storage:** `/var/data/instance` on a 1 GB persistent disk.
 - **Scaling:** one instance. Do not scale this service horizontally while SQLite and
   the local persistent disk are the active storage backend.
@@ -56,9 +56,10 @@ behavior. Keep at least one independent backup outside the service disk.
 5. In the service's Environment page, reveal or rotate the generated
    `DATAFORGE_ACCESS_PASSWORD`. Use `DATAFORGE_ACCESS_USERNAME` and that password
    when signing in. Do not put either value in Git or support logs.
-6. Verify `/health` and `/ready` using Basic Authentication, then complete the
-   upload → profile → analysis → report → export workflow with a non-sensitive
-   sample dataset.
+6. Verify `/health` using Basic Authentication. Confirm `/ready` returns
+   `200` without credentials when storage and SQLite are ready, and `503`
+   when readiness checks fail. Then complete the upload -> profile -> analysis
+   -> report -> export workflow with a non-sensitive sample dataset.
 
 ## Operational limits
 

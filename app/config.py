@@ -89,6 +89,11 @@ class Config:
     )
     ACCESS_PASSWORD = os.environ.get("DATAFORGE_ACCESS_PASSWORD")
 
+    # Permit only GET /ready to bypass Basic auth when explicitly enabled.
+    HEALTHCHECK_AUTH_EXEMPT = _env_bool(
+        "DATAFORGE_HEALTHCHECK_AUTH_EXEMPT", False
+    )
+
     TRUSTED_PROXY_COUNT = _env_int(
         "DATAFORGE_TRUSTED_PROXY_COUNT", 0
     )

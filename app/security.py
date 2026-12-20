@@ -114,27 +114,35 @@ def init_security(app: Any) -> None:
                 )
 
         elif access_mode == "basic":
-            # Authenticate every request, including loopback requests.
-            if not request.is_secure:
-                return make_response(
-                    "HTTPS is required when ACCESS_MODE=basic.",
-                    400,
-                )
-
-            username = str(
-                current_app.config.get("ACCESS_USERNAME", "dataforge")
+            # The platform readiness probe is the sole opt-in auth exception.
+            healthcheck_auth_exempt = (
+                current_app.config.get("HEALTHCHECK_AUTH_EXEMPT", False) is True
+                and request.method == "GET"
+                and request.path == "/ready"
             )
-            password = current_app.config.get("ACCESS_PASSWORD")
-            auth = request.authorization
-            supplied_username = auth.username if auth and auth.username else ""
-            supplied_password = auth.password if auth and auth.password else ""
 
-            if (
-                not isinstance(password, str)
-                or not _constant_time_text_compare(supplied_username, username)
-                or not _constant_time_text_compare(supplied_password, password)
-            ):
-                return _unauthorized()
+            if not healthcheck_auth_exempt:
+                # Authenticate every application request, including loopback requests.
+                if not request.is_secure:
+                    return make_response(
+                        "HTTPS is required when ACCESS_MODE=basic.",
+                        400,
+                    )
+
+                username = str(
+                    current_app.config.get("ACCESS_USERNAME", "dataforge")
+                )
+                password = current_app.config.get("ACCESS_PASSWORD")
+                auth = request.authorization
+                supplied_username = auth.username if auth and auth.username else ""
+                supplied_password = auth.password if auth and auth.password else ""
+
+                if (
+                    not isinstance(password, str)
+                    or not _constant_time_text_compare(supplied_username, username)
+                    or not _constant_time_text_compare(supplied_password, password)
+                ):
+                    return _unauthorized()
 
         elif access_mode == "public":
             # No application-level login is required.
