@@ -82,11 +82,6 @@ def main() -> int:
         )
 
         if args.claim_legacy:
-            legacy_ids = [
-                row[0] for row in connection.execute(
-                    "SELECT id FROM users WHERE auth_provider='basic'"
-                ).fetchall()
-            ]
             for table in ("datasets", "jobs", "analysis_runs", "reports"):
                 connection.execute(
                     f"UPDATE {table} SET owner_id=? "
@@ -94,16 +89,12 @@ def main() -> int:
                     "SELECT id FROM users WHERE auth_provider='basic')",
                     (user_id,),
                 )
-            connection.execute(
-                "UPDATE users SET is_active=0,session_version=? "
-                "WHERE auth_provider='basic'",
-                (uuid.uuid4().hex,),
-            )
 
     print(f"Provisioned {args.role} account: {email}")
     if args.claim_legacy:
         print("Legacy Basic-auth workspace records were assigned to this admin.")
-        print("Basic-auth principals were disabled; switch DATAFORGE_ACCESS_MODE to accounts.")
+        print("Legacy Basic-auth principal was retained for rollback; it no longer owns the claimed records.")
+        print("Switch DATAFORGE_ACCESS_MODE to accounts to activate individual workspaces.")
     print(f"Database: {database_path}")
     return 0
 

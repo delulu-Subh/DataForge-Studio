@@ -38,6 +38,7 @@ def test_restart_marks_inflight_jobs_failed(tmp_path):
     job = repo.get_job("j1")
     assert job["status"] == "failed"
     assert job["stage"] == "interrupted"
+    assert job["finished_at"]
 
 
 def test_deleting_analysis_run_cascades_report_metadata_only(tmp_path):

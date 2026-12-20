@@ -277,3 +277,35 @@ def test_legacy_database_migration_preserves_dataset_and_adds_owner_column(tmp_p
     assert row["filename"] == "retained.csv"
     assert row["owner_id"] == owner_id
     assert "idx_datasets_owner_created" in indexes
+
+
+
+def test_job_records_and_cancel_requests_are_owner_scoped(isolated_app_factory):
+    from datetime import datetime, timezone
+
+    app = isolated_app_factory()
+    owner_a = _add_user(app.config["DATABASE_PATH"], "job-owner-a@example.test", role="admin")
+    owner_b = _add_user(app.config["DATABASE_PATH"], "job-owner-b@example.test")
+    repo_a = Repository(app.config["DATABASE_PATH"], owner_id=owner_a)
+    repo_b = Repository(app.config["DATABASE_PATH"], owner_id=owner_b)
+    dataset_id = uuid.uuid4().hex
+    repo_a.create_dataset(_dataset_record(dataset_id, "owned.csv"))
+    now = datetime.now(timezone.utc).isoformat()
+    job_id = uuid.uuid4().hex
+    repo_a.create_job({
+        "id": job_id,
+        "dataset_id": dataset_id,
+        "status": "queued",
+        "progress": 0,
+        "stage": "queued",
+        "config": {"analysis_mode": "automatic"},
+        "created_at": now,
+        "updated_at": now,
+    })
+
+    assert repo_a.get_job(job_id)["owner_id"] == owner_a
+    assert repo_b.get_job(job_id) is None
+    assert repo_b.request_job_cancel(job_id) is None
+    assert repo_a.get_job(job_id)["status"] == "queued"
+    assert repo_a.request_job_cancel(job_id) == "cancelled"
+    assert repo_b.list_jobs() == []
