@@ -61,12 +61,12 @@ CREATE TABLE IF NOT EXISTS settings (
  key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_datasets_created ON datasets(created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_datasets_owner_created ON datasets(owner_id, created_at DESC, id DESC);
+
 CREATE INDEX IF NOT EXISTS idx_runs_dataset_created ON analysis_runs(dataset_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_runs_owner_created ON analysis_runs(owner_id, created_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
-CREATE INDEX IF NOT EXISTS idx_jobs_owner_created ON jobs(owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_reports_owner_created ON reports(owner_id, created_at DESC);
+
+
 """
 
 
