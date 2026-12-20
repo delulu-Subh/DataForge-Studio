@@ -24,7 +24,7 @@ from flask import (
     url_for,
 )
 
-from .database import connect, get_user_by_id
+from .database import connect, ensure_anonymous_user, get_user_by_id
 
 
 _CSRF_SESSION_KEY = "_dataforge_csrf_token"
@@ -207,10 +207,54 @@ def init_security(app: Any) -> None:
                 g.dataforge_user = user
 
         elif access_mode == "public":
-            # Anonymous mode is supported for local development only.
-            # Production startup rejects it because this release has no
-            # anonymous tenant/ownership model.
-            pass
+            # Public means no login prompt, not a shared anonymous workspace.
+            # Give each browser a random, signed-session-bound principal and
+            # use the same owner-scoped repository checks as account mode.
+            production_environment = str(
+                current_app.config.get("ENVIRONMENT", "development")
+            ).strip().lower() in {"production", "prod"}
+            if production_environment and not request.is_secure:
+                return make_response(
+                    "HTTPS is required when ACCESS_MODE=public.",
+                    400,
+                )
+
+            user_id = session.get("_dataforge_public_user_id")
+            session_version = session.get("_dataforge_public_session_version")
+            user = get_user_by_id(
+                current_app.config["DATABASE_PATH"], user_id
+            ) if isinstance(user_id, str) else None
+
+            valid_guest = bool(
+                user
+                and user.get("auth_provider") == "anonymous"
+                and isinstance(session_version, str)
+                and hmac.compare_digest(
+                    str(user.get("session_version", "")),
+                    session_version,
+                )
+            )
+
+            if not valid_guest:
+                # Never accept an account or Basic principal as a public guest.
+                session.clear()
+                user_id = ensure_anonymous_user(
+                    current_app.config["DATABASE_PATH"]
+                )
+                user = get_user_by_id(
+                    current_app.config["DATABASE_PATH"], user_id
+                )
+                if not user:
+                    current_app.logger.error(
+                        "Could not provision an anonymous public workspace."
+                    )
+                    return make_response("Workspace initialization failed.", 503)
+                session.permanent = True
+                session["_dataforge_public_user_id"] = user_id
+                session["_dataforge_public_session_version"] = user["session_version"]
+
+            g.dataforge_user_id = user["id"]
+            g.dataforge_user = user
 
         else:
             current_app.logger.error("Unsupported ACCESS_MODE=%r", access_mode)
