@@ -2022,6 +2022,6 @@ select option { background: #151210; color: var(--fg); }
 .auth-form input { width:100%; min-height:44px; border:1px solid rgba(247,230,196,.18); border-radius:4px; padding:0 12px; background:#0e0904; color:#f5f4f7; font:inherit; }
 .auth-form input:focus-visible { outline:2px solid #e7bd64; outline-offset:2px; }
 .auth-form button { min-height:44px; margin-top:8px; border:0; border-radius:4px; background:#e7bd64; color:#17120b; font-weight:700; cursor:pointer; }
-.auth-error { margin:0 0 18px; padding:11px 12px; border-left:2px solid #d87952; background:rgba(216,121,82,.1); color:#f5c2a9; font-size:11px; line-height:1.5; }
+.auth-error { margin:0 0 18px; padding:11px 12px; border-left:2px solid #e7bd64; background:rgba(231,189,100,.1); color:#f4d898; font-size:11px; line-height:1.5; }
 .auth-footnote { margin:22px 0 0; color:rgba(245,244,247,.38); font-size:9px; }
 @media(max-width:600px){.account-identity{display:none;}}

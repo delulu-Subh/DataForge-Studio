@@ -173,10 +173,13 @@ def mark_interrupted_jobs(path):
     with connect(path) as conn:
         conn.execute(
             """UPDATE jobs
-               SET status='failed', stage='interrupted',
-                   error='Application restarted before this job completed. '
-                         'The analysis was not resumed; submit it again.',
+               SET status='failed', stage='interrupted', error=?,
                    progress=100, finished_at=?, updated_at=?
                WHERE status IN ('queued','running')""",
-            (now_iso(), now_iso()),
+            (
+                "Application restarted before this job completed. "
+                "The analysis was not resumed; submit it again.",
+                now_iso(),
+                now_iso(),
+            ),
         )
