@@ -1984,3 +1984,23 @@ select option { background: #151210; color: var(--fg); }
   .report-section { padding-inline:12px; }
   .chart-card, .chart-card.chart-heatmap { padding-inline:11px; }
 }
+
+
+/* Editorial line length and compact workflow treatment for narrow workspaces. */
+@media (min-width: 900px) {
+  .hero-copy { width: min(740px, 59vw); }
+}
+@media (max-width: 700px) {
+  .workspace-overview .forge-pipeline {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+  }
+  .workspace-overview .forge-pipeline > div {
+    width: 100%;
+    align-items: center;
+  }
+  .workspace-overview .forge-pipeline-arrow { display: none; }
+  .workspace-overview .forge-pipeline small { white-space: normal; }
+}
