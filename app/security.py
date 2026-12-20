@@ -24,7 +24,7 @@ from flask import (
     url_for,
 )
 
-from .database import connect, get_user_by_id
+from .database import connect, get_user_by_id, ensure_public_guest
 
 
 _CSRF_SESSION_KEY = "_dataforge_csrf_token"
@@ -207,10 +207,51 @@ def init_security(app: Any) -> None:
                 g.dataforge_user = user
 
         elif access_mode == "public":
-            # Anonymous mode is supported for local development only.
-            # Production startup rejects it because this release has no
-            # anonymous tenant/ownership model.
-            pass
+            production_environment = str(
+                current_app.config.get("ENVIRONMENT", "development")
+            ).strip().lower() in {"production", "prod"}
+            if production_environment and not request.is_secure:
+                return make_response(
+                    "HTTPS is required when ACCESS_MODE=public.",
+                    400,
+                )
+
+            # Public means no login prompt, not a shared workspace. A random
+            # identity is stored in Flask's signed, secure session cookie and
+            # every repository request is scoped to that visitor's owner ID.
+            guest_user_id = session.get("_dataforge_guest_user_id")
+            guest_token = (
+                guest_user_id.removeprefix("guest_")
+                if isinstance(guest_user_id, str) and guest_user_id.startswith("guest_")
+                else ""
+            )
+            if (
+                len(guest_token) != 32
+                or any(character not in "0123456789abcdef" for character in guest_token)
+            ):
+                guest_user_id = f"guest_{secrets.token_hex(16)}"
+                session["_dataforge_guest_user_id"] = guest_user_id
+                session.permanent = True
+
+            try:
+                owner_id = ensure_public_guest(
+                    current_app.config["DATABASE_PATH"],
+                    guest_user_id,
+                )
+                principal = get_user_by_id(
+                    current_app.config["DATABASE_PATH"],
+                    owner_id,
+                )
+            except (OSError, ValueError):
+                current_app.logger.exception("Could not initialise anonymous public workspace.")
+                return make_response("Public workspace could not be initialised.", 503)
+
+            if not principal:
+                current_app.logger.error("Anonymous public workspace principal is unavailable.")
+                return make_response("Public workspace could not be initialised.", 503)
+
+            g.dataforge_user_id = owner_id
+            g.dataforge_user = principal
 
         else:
             current_app.logger.error("Unsupported ACCESS_MODE=%r", access_mode)

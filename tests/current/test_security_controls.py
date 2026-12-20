@@ -209,8 +209,8 @@ def test_production_rejects_disabled_csrf(isolated_app_factory):
         })
 
 
-def test_production_requires_basic_auth_and_trusted_proxy(isolated_app_factory):
-    with pytest.raises(RuntimeError, match="ACCESS_MODE=basic"):
+def test_production_rejects_loopback_only_access_mode(isolated_app_factory):
+    with pytest.raises(RuntimeError, match="DATAFORGE_ACCESS_MODE=basic, accounts, or public"):
         isolated_app_factory({
             "ENVIRONMENT": "production",
             "SECRET_KEY": "production-test-secret-key-is-long-enough-123",

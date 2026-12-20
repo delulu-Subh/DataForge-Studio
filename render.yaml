@@ -35,17 +35,11 @@ services:
         generateValue: true
 
       - key: DATAFORGE_ACCESS_MODE
-        value: basic
+        value: public
 
       # Unauthenticated GET /ready is exclusively for Render probes.
       - key: DATAFORGE_HEALTHCHECK_AUTH_EXEMPT
         value: "1"
-      - key: DATAFORGE_ACCESS_USERNAME
-        value: dataforge-admin
-
-      - key: DATAFORGE_ACCESS_PASSWORD
-        generateValue: true
-
       - key: DATAFORGE_COOKIE_SECURE
         value: "1"
 

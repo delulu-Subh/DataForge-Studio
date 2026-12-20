@@ -11,7 +11,7 @@ managed HTTPS load balancer.
 - **WSGI server:** Gunicorn, bound to `0.0.0.0:$PORT` as required by Render.
 - **Health check:** Render polls `/ready`, which verifies writable persistent storage and SQLite readiness.
 - **TLS:** terminated by Render; the application trusts one forwarded proxy hop.
-- **Authentication:** HTTP Basic Authentication protects application routes. The only exception is the unauthenticated `GET /ready` platform probe, enabled by `DATAFORGE_HEALTHCHECK_AUTH_EXEMPT=1`.
+- **Access:** Public visitors do not enter a username or password. Each browser receives a signed anonymous guest session and an owner-scoped workspace. This is a temporary browser identity, not a verified person.
 - **Storage:** `/var/data/instance` on a 1 GB persistent disk.
 - **Scaling:** one instance. Do not scale this service horizontally while SQLite and
   the local persistent disk are the active storage backend.
@@ -40,10 +40,12 @@ The Blueprint uses Render's current `0.5c-512mb` web-service plan (formerly call
 Render Dashboard before approving creation. The 1 GB disk is a starting allocation,
 not a data-retention guarantee; increase it before uploading larger datasets.
 
-A persistent disk is required. Do not deploy this configuration on an ephemeral
-free service: uploads, SQLite state and reports would not be durable across
-restarts/deploys. Attaching a disk also changes Render's deployment/zero-downtime
-behavior. Keep at least one independent backup outside the service disk.
+A persistent disk is required for durable uploads, SQLite state and reports.
+The currently running Free Render service has no persistent disk, so its data
+can be lost on restart, redeploy or instance replacement. Treat it as a public
+demo only and do not upload confidential or irreplaceable files until a
+persistent disk and independent backup are configured. Attaching a disk also
+changes Render's deployment/zero-downtime behavior.
 
 ## First deployment
 
@@ -53,13 +55,24 @@ behavior. Keep at least one independent backup outside the service disk.
    from deploying automatically. Render uses `/ready` as the service health check.
 4. Wait for the service to finish its first deployment and open its generated
    `onrender.com` HTTPS URL.
-5. In the service's Environment page, reveal or rotate the generated
-   `DATAFORGE_ACCESS_PASSWORD`. Use `DATAFORGE_ACCESS_USERNAME` and that password
-   when signing in. Do not put either value in Git or support logs.
-6. Verify `/health` using Basic Authentication. Confirm `/ready` returns
-   `200` without credentials when storage and SQLite are ready, and `503`
-   when readiness checks fail. Then complete the upload -> profile -> analysis
-   -> report -> export workflow with a non-sensitive sample dataset.
+5. Open the generated HTTPS URL. The landing page and workspace should load
+   without a login prompt. Confirm `/ready` returns `200` when storage and
+   SQLite are ready, and `503` when readiness checks fail. Then complete the
+   upload -> profile -> analysis -> report -> export workflow with a
+   non-sensitive sample dataset.
+
+## Public guest-workspace behaviour
+
+Each visitor's browser gets a distinct random guest principal stored in a signed
+session cookie. Repository operations are scoped to that principal, so one
+visitor cannot list, open, export or delete another visitor's datasets or
+reports. There is no login or registration form in public mode. The cookie
+uses the configured eight-hour session lifetime; clearing it or allowing it to
+expire means the visitor cannot recover that anonymous workspace. Use
+`accounts` mode when users need named, persistent identities.
+
+The Render Blueprint now selects `DATAFORGE_ACCESS_MODE=public` and does not
+generate Basic-auth credentials.
 
 ## Operational limits
 
