@@ -180,7 +180,7 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_HOST`
 - `DATAFORGE_PORT`
 - `DATAFORGE_DEBUG`
-- `DATAFORGE_ACCESS_MODE` (`local`, `basic` or `accounts`; `public` is development-only)
+- `DATAFORGE_ACCESS_MODE` (`local`, `basic`, `accounts` or `public`)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
@@ -188,10 +188,14 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_COOKIE_SECURE`
 
 The default `local` access mode accepts loopback connections only. Production
-supports `basic` (one shared workspace) or `accounts` (individual users with
-owner-scoped datasets, jobs, runs and reports). Anonymous `public` mode is
-rejected by production startup. To enable individual accounts, provision an
-administrator and claim legacy shared-workspace data using:
+supports `public` (no login prompt; each browser receives an isolated guest
+workspace), `basic` (one shared authenticated workspace) or `accounts`
+(individual users with owner-scoped datasets, jobs, runs and reports). Public
+guest workspaces are identified by a signed browser cookie, not a verified
+person; clearing or expiring that cookie removes the visitor's access to that
+workspace. Do not use anonymous public mode for sensitive customer data.
+To enable individual named accounts, provision an administrator and claim
+legacy shared-workspace data using:
 
 ```powershell
 python ops/create_dataforge_user.py --email admin@example.com --name "Workspace Admin" --role admin --claim-legacy
