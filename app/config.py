@@ -33,6 +33,9 @@ class Config:
         os.environ.get("DATAFORGE_INSTANCE_DIR", str(BASE_DIR / "instance"))
     ).expanduser()
 
+    PERSISTENT_STORAGE_ROOT = os.environ.get("DATAFORGE_PERSISTENT_STORAGE_ROOT")
+    REQUIRE_PERSISTENT_STORAGE = _env_bool("DATAFORGE_REQUIRE_PERSISTENT_STORAGE", False)
+
     ENVIRONMENT = os.environ.get(
         "DATAFORGE_ENV", "development"
     ).strip().lower()
@@ -106,6 +109,8 @@ class Config:
     )
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"
+    SESSION_PERMANENT = True
+    PERMANENT_SESSION_LIFETIME = 8 * 60 * 60
     REMEMBER_COOKIE_HTTPONLY = True
 
     ALLOWED_EXTENSIONS = {

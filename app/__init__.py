@@ -15,7 +15,7 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 from .config import Config
-from .database import init_db, mark_interrupted_jobs
+from .database import init_db, mark_interrupted_jobs, ensure_basic_user, connect
 from .jobs import JobManager
 from .observability import configure_observability
 from .security import init_security
@@ -62,9 +62,9 @@ def _validate_runtime_configuration(app: Flask) -> None:
     ).strip().lower()
     app.config["ACCESS_MODE"] = access_mode
 
-    if access_mode not in {"local", "basic", "public"}:
+    if access_mode not in {"local", "basic", "accounts", "public"}:
         raise RuntimeError(
-            "DATAFORGE_ACCESS_MODE must be 'local', 'basic', or 'public'."
+            "DATAFORGE_ACCESS_MODE must be 'local', 'basic', 'accounts', or 'public'."
         )
 
     if access_mode == "basic":
@@ -113,9 +113,11 @@ def _validate_runtime_configuration(app: Flask) -> None:
         if app.config.get("DEBUG", False):
             raise RuntimeError("DEBUG must be disabled in production.")
 
-        if access_mode not in {"basic", "public"}:
+        if access_mode not in {"basic", "accounts"}:
             raise RuntimeError(
-                "Production requires DATAFORGE_ACCESS_MODE=basic or public."
+                "Production requires DATAFORGE_ACCESS_MODE=basic or accounts. "
+                "Anonymous public mode is disabled until a separate read-only demo "
+                "and ownership boundary are implemented."
             )
 
         if int(app.config.get("TRUSTED_PROXY_COUNT", 0)) < 1:
@@ -145,11 +147,42 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_ACTIVE_JOBS", 0)) <= 0:
         raise RuntimeError("MAX_ACTIVE_JOBS must be a positive integer.")
 
+    if app.config.get("REQUIRE_PERSISTENT_STORAGE") and not app.config.get("PERSISTENT_STORAGE_ROOT"):
+        raise RuntimeError(
+            "DATAFORGE_PERSISTENT_STORAGE_ROOT is required when "
+            "DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1."
+        )
+
 
 def _prepare_storage(app: Flask) -> None:
     base_dir = Path(
         app.config.get("BASE_DIR", Path.cwd())
     ).expanduser().resolve()
+
+    if app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+        import os
+
+        persistent_root = Path(app.config["PERSISTENT_STORAGE_ROOT"]).expanduser()
+        if not persistent_root.is_absolute():
+            persistent_root = base_dir / persistent_root
+        persistent_root = persistent_root.resolve()
+        instance_candidate = Path(app.config["INSTANCE_DIR"]).expanduser()
+        if not instance_candidate.is_absolute():
+            instance_candidate = base_dir / instance_candidate
+        instance_candidate = instance_candidate.resolve()
+        if not instance_candidate.is_relative_to(persistent_root):
+            raise RuntimeError(
+                "DATAFORGE_INSTANCE_DIR must be located underneath "
+                "DATAFORGE_PERSISTENT_STORAGE_ROOT."
+            )
+        # Render sets RENDER in its runtime. Do not start a production instance
+        # on an ordinary ephemeral directory when the disk is required.
+        if os.environ.get("RENDER") and not os.path.ismount(str(persistent_root)):
+            raise RuntimeError(
+                "The required persistent storage mount is not attached. "
+                "Refusing to start with ephemeral application data storage."
+            )
+        app.config["PERSISTENT_STORAGE_ROOT"] = str(persistent_root)
 
     for key in _STORAGE_FOLDER_KEYS:
         configured = app.config.get(key)
@@ -230,6 +263,23 @@ def create_app(test_config: Any = None) -> Flask:
     _configure_trusted_proxy(app)
 
     init_db(app.config["DATABASE_PATH"])
+    access_mode = str(app.config.get("ACCESS_MODE", "local")).strip().lower()
+    if access_mode == "basic":
+        ensure_basic_user(
+            app.config["DATABASE_PATH"],
+            app.config.get("ACCESS_USERNAME", "dataforge"),
+        )
+    elif access_mode == "accounts":
+        with connect(app.config["DATABASE_PATH"]) as connection:
+            admin_count = connection.execute(
+                "SELECT COUNT(*) FROM users WHERE role='admin' AND is_active=1"
+            ).fetchone()[0]
+        if admin_count < 1:
+            raise RuntimeError(
+                "DATAFORGE_ACCESS_MODE=accounts requires at least one active admin. "
+                "Provision one with ops/create_dataforge_user.py --role admin."
+            )
+
     mark_interrupted_jobs(app.config["DATABASE_PATH"])
     app.extensions["dataforge_jobs"] = JobManager(app)
 

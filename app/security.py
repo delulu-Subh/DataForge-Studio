@@ -21,7 +21,11 @@ from flask import (
     make_response,
     request,
     session,
+    redirect,
+    url_for,
 )
+
+from .database import connect, get_user_by_id
 
 
 _CSRF_SESSION_KEY = "_dataforge_csrf_token"
