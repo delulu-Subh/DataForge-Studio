@@ -49,7 +49,7 @@ def main() -> int:
     if len(password) < 12:
         parser.error("Password must contain at least 12 characters.")
 
-    database_path = Path(os.environ.get("DATAFORGE_DATABASE_PATH", Config.DATABASE_PATH)).expanduser()
+    database_path = Path(os.environ.get("DATAFORGE_DATABASE", Config.DATABASE_PATH)).expanduser()
     if not database_path.is_absolute():
         database_path = ROOT / database_path
     database_path.parent.mkdir(parents=True, exist_ok=True)

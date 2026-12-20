@@ -166,6 +166,7 @@ def _prepare_storage(app: Flask) -> None:
     base_dir = Path(
         app.config.get("BASE_DIR", Path.cwd())
     ).expanduser().resolve()
+    persistent_root: Path | None = None
 
     if app.config.get("REQUIRE_PERSISTENT_STORAGE"):
         import os
@@ -183,8 +184,8 @@ def _prepare_storage(app: Flask) -> None:
                 "DATAFORGE_INSTANCE_DIR must be located underneath "
                 "DATAFORGE_PERSISTENT_STORAGE_ROOT."
             )
-        # Render sets RENDER in its runtime. Do not start a production instance
-        # on an ordinary ephemeral directory when the disk is required.
+        # Render sets RENDER=true in its runtime. Do not start a production
+        # instance on an ordinary ephemeral directory when the disk is required.
         if not os.path.ismount(str(persistent_root)):
             raise RuntimeError(
                 "The required persistent storage mount is not attached. "
@@ -203,18 +204,27 @@ def _prepare_storage(app: Flask) -> None:
         if not path.is_absolute():
             path = base_dir / path
 
-        path.mkdir(parents=True, exist_ok=True)
-        app.config[key] = str(path.resolve())
+        resolved_path = path.resolve()
+        if persistent_root and not resolved_path.is_relative_to(persistent_root):
+            raise RuntimeError(
+                f"{key} must be located underneath "
+                "DATAFORGE_PERSISTENT_STORAGE_ROOT when persistent storage is required."
+            )
+        resolved_path.mkdir(parents=True, exist_ok=True)
+        app.config[key] = str(resolved_path)
 
-    database_path = Path(
-        app.config["DATABASE_PATH"]
-    ).expanduser()
-
+    database_path = Path(app.config["DATABASE_PATH"]).expanduser()
     if not database_path.is_absolute():
         database_path = base_dir / database_path
 
-    database_path.parent.mkdir(parents=True, exist_ok=True)
-    app.config["DATABASE_PATH"] = str(database_path.resolve())
+    resolved_database_path = database_path.resolve()
+    if persistent_root and not resolved_database_path.is_relative_to(persistent_root):
+        raise RuntimeError(
+            "DATABASE_PATH must be located underneath "
+            "DATAFORGE_PERSISTENT_STORAGE_ROOT when persistent storage is required."
+        )
+    resolved_database_path.parent.mkdir(parents=True, exist_ok=True)
+    app.config["DATABASE_PATH"] = str(resolved_database_path)
 
 
 def _configure_trusted_proxy(app: Flask) -> None:

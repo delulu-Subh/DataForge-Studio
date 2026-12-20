@@ -156,7 +156,7 @@ def test_account_provisioning_cli_uses_application_database_path(
     import sys
 
     database_path = tmp_path / "production-instance" / "database.sqlite3"
-    monkeypatch.setenv("DATAFORGE_DATABASE_PATH", str(database_path))
+    monkeypatch.setenv("DATAFORGE_DATABASE", str(database_path))
     monkeypatch.setattr(getpass, "getpass", lambda _prompt: "a-secure-password-123")
     script = Path(__file__).resolve().parents[2] / "ops" / "create_dataforge_user.py"
     monkeypatch.setattr(
