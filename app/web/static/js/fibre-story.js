@@ -26,6 +26,7 @@
   let targetScroll = 0;
   let smoothScroll = 0;
   let previousTime = 0;
+  let mobileLayout = false;
   let startTime = performance.now();
   let raf = 0;
   let lastPanelState = "";
@@ -141,6 +142,7 @@
     width = Math.max(1, window.innerWidth);
     height = Math.max(1, window.innerHeight);
     dpr = Math.min(window.devicePixelRatio || 1, 1.6);
+    mobileLayout = window.matchMedia("(max-width: 820px), (max-aspect-ratio: 1/1)").matches;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     canvas.style.width = width + "px";
@@ -370,9 +372,18 @@
     const platform = smooth(4.55, 4.95, tau) * (1 - smooth(7.05, 7.9, tau));
     const solution = smooth(13.75, 14.18, tau) * (1 - smooth(15.7, 16.38, tau));
     const dashboard = smooth(19.25, 22.55, tau);
-    setPanel("hero", hero, "translate3d(0,calc(-50% + " + (18 * (1 - hero)) + "px),0)");
-    setPanel("platform", platform, "translate3d(0,calc(-50% + " + (28 * (1 - platform)) + "px),0)");
-    setPanel("solution", solution, "translate3d(-50%,calc(-50% + " + (24 * (1 - solution)) + "px),0)");
+    const heroTransform = mobileLayout
+      ? "translate3d(0," + (18 * (1 - hero)) + "px,0)"
+      : "translate3d(0,calc(-50% + " + (18 * (1 - hero)) + "px),0)";
+    const platformTransform = mobileLayout
+      ? "translate3d(0," + (28 * (1 - platform)) + "px,0)"
+      : "translate3d(0,calc(-50% + " + (28 * (1 - platform)) + "px),0)";
+    const solutionTransform = mobileLayout
+      ? "translate3d(0," + (24 * (1 - solution)) + "px,0)"
+      : "translate3d(-50%,calc(-50% + " + (24 * (1 - solution)) + "px),0)";
+    setPanel("hero", hero, heroTransform);
+    setPanel("platform", platform, platformTransform);
+    setPanel("solution", solution, solutionTransform);
     const dashY = (1 - dashboard) * 66;
     const dashRotate = (1 - dashboard) * 48;
     const dashScale = 0.94 + dashboard * 0.06;
