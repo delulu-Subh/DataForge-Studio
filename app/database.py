@@ -175,7 +175,7 @@ def mark_interrupted_jobs(path):
             """UPDATE jobs
                SET status='failed', stage='interrupted', error=?,
                    progress=100, finished_at=?, updated_at=?
-               WHERE status IN ('queued','running')""",
+               WHERE status='running'""",
             (
                 "Application restarted before this job completed. "
                 "The analysis was not resumed; submit it again.",

@@ -246,3 +246,36 @@ def test_running_job_cancellation_is_cooperative_and_sets_request_flag(
     with pytest.raises(__import__("app.jobs", fromlist=["JobStopped"]).JobStopped) as error:
         app.extensions["dataforge_jobs"]._check_job_control(repository, "job-cancel")
     assert error.value.status == "cancelled"
+
+
+
+def test_job_manager_redispatches_sqlite_queued_work_after_restart(
+    isolated_app_factory,
+):
+    app = isolated_app_factory()
+    repository = _seed_dataset_and_job(
+        app, dataset_id="dataset-recovery", job_id="job-recovery"
+    )
+    manager = app.extensions["dataforge_jobs"]
+
+    class RecordingExecutor:
+        def __init__(self):
+            self.submissions = []
+
+        def submit(self, *args):
+            self.submissions.append(args)
+            return object()
+
+    executor = RecordingExecutor()
+    manager.executor = executor
+
+    recovered = manager.recover_queued_jobs()
+
+    assert recovered == 1
+    assert len(executor.submissions) == 1
+    function, job_id, dataset_id, config = executor.submissions[0]
+    assert function == manager._execute_analysis
+    assert job_id == "job-recovery"
+    assert dataset_id == "dataset-recovery"
+    assert config == {"analysis_mode": "automatic"}
+    assert repository.get_job("job-recovery")["status"] == "queued"

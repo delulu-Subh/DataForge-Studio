@@ -284,7 +284,11 @@ def create_app(test_config: Any = None) -> Flask:
             )
 
     mark_interrupted_jobs(app.config["DATABASE_PATH"])
-    app.extensions["dataforge_jobs"] = JobManager(app)
+    job_manager = JobManager(app)
+    app.extensions["dataforge_jobs"] = job_manager
+    recovered_jobs = job_manager.recover_queued_jobs()
+    if recovered_jobs:
+        app.logger.info("Redispatched %s durable queued analysis job(s) after startup.", recovered_jobs)
 
     app.add_template_filter(
         lambda value: f"{int(value):,}" if value is not None else "—",

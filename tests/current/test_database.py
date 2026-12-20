@@ -41,6 +41,32 @@ def test_restart_marks_inflight_jobs_failed(tmp_path):
     assert job["finished_at"]
 
 
+def test_restart_marks_running_jobs_failed_but_preserves_queued_jobs(tmp_path):
+    database = tmp_path / "queued-recovery.sqlite3"
+    init_db(database)
+    repo = Repository(database)
+    repo.create_dataset({
+        "id": "d1", "filename": "s.csv", "stored_name": "d.csv",
+        "extension": "csv", "file_size": 1, "sha256": "x",
+        "row_count": 1, "column_count": 1, "created_at": "now", "profile": {},
+    })
+    for job_id, status in (("queued-job", "queued"), ("running-job", "running")):
+        repo.create_job({
+            "id": job_id, "dataset_id": "d1", "status": status,
+            "progress": 20, "stage": status, "config": {},
+            "created_at": "now", "updated_at": "now",
+        })
+
+    mark_interrupted_jobs(database)
+
+    queued = repo.get_job("queued-job")
+    running = repo.get_job("running-job")
+    assert queued["status"] == "queued"
+    assert running["status"] == "failed"
+    assert running["stage"] == "interrupted"
+    assert running["finished_at"]
+
+
 def test_deleting_analysis_run_cascades_report_metadata_only(tmp_path):
     database = tmp_path / "dataforge.sqlite3"
     init_db(database)

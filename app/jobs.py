@@ -58,6 +58,39 @@ class JobManager:
         )
         self.repository = Repository(app.config["DATABASE_PATH"])
 
+    def recover_queued_jobs(self):
+        """Redispatch SQLite-persisted queued jobs after a process restart.
+
+        Running jobs are marked interrupted before the manager is constructed.
+        Queued rows have not begun computation and can be safely dispatched
+        again with their stored dataset/configuration.
+        """
+        queued_jobs = self.repository.list_queued_jobs()
+        recovered = 0
+        for job in queued_jobs:
+            try:
+                self.executor.submit(
+                    self._execute_analysis,
+                    job["id"],
+                    job["dataset_id"],
+                    job["config"],
+                )
+                recovered += 1
+            except Exception as exc:
+                self.repository.update_job(
+                    job["id"],
+                    status="failed",
+                    progress=100,
+                    stage="recovery_dispatch_failed",
+                    error=f"Queued analysis could not be recovered: {exc}"[:1000],
+                    finished_at=datetime.now(timezone.utc).isoformat(),
+                )
+                self.app.logger.exception(
+                    "Could not redispatch queued analysis job %s",
+                    job["id"],
+                )
+        return recovered
+
     def _check_job_control(self, repository, job_id):
         job = repository.get_job(job_id)
         if not job:

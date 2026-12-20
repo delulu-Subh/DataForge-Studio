@@ -148,6 +148,19 @@ class Repository:
                 ),
             )
 
+    def list_queued_jobs(self):
+        """Return durable queued work for the single-instance startup dispatcher."""
+        with connect(self.database_path) as conn:
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE status='queued' ORDER BY created_at ASC, id ASC"
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["config"] = json.loads(item.pop("config_json"))
+            result.append(item)
+        return result
+
     def count_active_jobs(self):
         with connect(self.database_path) as conn:
             return int(conn.execute(
