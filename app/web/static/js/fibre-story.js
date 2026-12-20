@@ -169,10 +169,11 @@
   function fanPoint(seed, t, tau, flow) {
     const spread = mix(0.52, 1.0, smooth(7.0, 9.2, tau));
     const nodeX = mix(1.02, 0.98, smooth(7.0, 9.2, tau));
+    const originY = mobileLayout ? 0.36 : 0.52;
     const wave = Math.sin(t * (3.2 + seed.deep * 1.8) + seed.phase - flow * 1.4);
     return {
-      x: nodeX - t * (2.0 + seed.deep * 0.26) + Math.sin(t * 5 + seed.phase) * 0.018 * t,
-      y: 0.52 + seed.side * spread * t * 0.86 +
+      x: nodeX - t * (0.56 + seed.deep * 0.08) + Math.sin(t * 5 + seed.phase) * 0.012 * t,
+      y: originY + seed.side * spread * t * 0.86 +
         wave * (0.012 + 0.075 * smooth(3.4, 4.5, tau)) * t +
         0.11 * t * t + seed.deep * 0.05 * t
     };
@@ -196,8 +197,9 @@
     const radius = 0.045 + 0.30 * Math.sin(Math.PI * t) * (0.7 + 0.3 * seed.deep);
     const local = seed.side * radius;
     const wave = Math.sin(t * 5.2 + seed.phase - flow) * 0.018;
+    const anchorX = 0.52 + 0.14 * smooth(9.0, 10.5, tau) - 0.16 * smooth(10.5, 12.0, tau);
     return {
-      x: 0.68 - t * 1.35 + Math.sin(roll) * local,
+      x: anchorX - t * 1.30 + Math.sin(roll) * local,
       y: 0.50 + Math.cos(roll) * local + wave
     };
   }
@@ -281,11 +283,15 @@
       const alpha = (0.23 + seed.bright * 0.27) * nearFade;
       const colour = seed.deep > 0.76 ? deep : (seed.deep > 0.5 ? gold : light);
       const rgb = colour.map((v, k) => mix(v, gold[k], seed.deep * 0.26));
+      const firstWall = 1 - smooth(4.35, 4.95, tau);
+      const secondWall = smooth(8.5, 9.05, tau) * (1 - smooth(10.4, 11.2, tau));
+      const raggedEnd = mix(0.72 + 0.28 * seed.deep, 0.40 + 0.12 * seed.deep, secondWall);
+      const endT = mix(1, raggedEnd, firstWall);
       let previous = sample(seed, 0, tau, flow);
 
       for (let j = 0; j < segments; j += 1) {
-        const t0 = j / segments;
-        const t1 = (j + 1) / segments;
+        const t0 = (j / segments) * endT;
+        const t1 = ((j + 1) / segments) * endT;
         const next = sample(seed, t1, tau, flow);
         const a = toClip(previous);
         const b = toClip(next);
@@ -297,7 +303,7 @@
         const half = (0.0009 + seed.width * 0.00072) * dpr;
         const ax = nx * half;
         const ay = ny * half;
-        const tip = 0.58 + 0.42 * smooth(0.76, 1, t1);
+        const tip = 0.62 + 0.38 * smooth(endT - 0.085, endT, t1);
         const fadeIn = smooth(0, 0.055, t0);
         const segmentAlpha = alpha * tip * fadeIn;
         const vertices = [
