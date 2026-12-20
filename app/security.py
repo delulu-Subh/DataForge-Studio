@@ -76,7 +76,13 @@ def init_security(app: Any) -> None:
 
     @app.context_processor
     def inject_security_helpers() -> dict[str, Any]:
-        return {"csrf_token": _csrf_token, "csp_nonce": _csp_nonce}
+        principal = getattr(g, "dataforge_user", None)
+        return {
+            "csrf_token": _csrf_token,
+            "csp_nonce": _csp_nonce,
+            "current_user": principal,
+            "dataforge_access_mode": current_app.config.get("ACCESS_MODE", "local"),
+        }
 
     @app.before_request
     def enforce_access_and_csrf() -> Any:
@@ -114,29 +120,23 @@ def init_security(app: Any) -> None:
                 )
 
         elif access_mode == "basic":
-            # The platform readiness probe is the sole opt-in auth exception.
             healthcheck_auth_exempt = (
                 current_app.config.get("HEALTHCHECK_AUTH_EXEMPT", False) is True
                 and request.method == "GET"
                 and request.path == "/ready"
             )
-
             if not healthcheck_auth_exempt:
-                # Authenticate every application request, including loopback requests.
                 if not request.is_secure:
                     return make_response(
                         "HTTPS is required when ACCESS_MODE=basic.",
                         400,
                     )
 
-                username = str(
-                    current_app.config.get("ACCESS_USERNAME", "dataforge")
-                )
+                username = str(current_app.config.get("ACCESS_USERNAME", "dataforge"))
                 password = current_app.config.get("ACCESS_PASSWORD")
                 auth = request.authorization
                 supplied_username = auth.username if auth and auth.username else ""
                 supplied_password = auth.password if auth and auth.password else ""
-
                 if (
                     not isinstance(password, str)
                     or not _constant_time_text_compare(supplied_username, username)
@@ -144,19 +144,61 @@ def init_security(app: Any) -> None:
                 ):
                     return _unauthorized()
 
+                with connect(current_app.config["DATABASE_PATH"]) as connection:
+                    row = connection.execute(
+                        """SELECT id,email,display_name,role,session_version
+                           FROM users WHERE auth_provider='basic' AND auth_subject=?
+                           AND is_active=1""",
+                        (username.strip().lower(),),
+                    ).fetchone()
+                if not row:
+                    current_app.logger.error("Basic-auth owner principal is not provisioned.")
+                    return make_response("Authentication principal is not provisioned.", 503)
+                g.dataforge_user_id = row["id"]
+                g.dataforge_user = dict(row)
+
+        elif access_mode == "accounts":
+            exempt = (
+                request.path == "/login"
+                or request.path.startswith("/static/")
+                or (
+                    current_app.config.get("HEALTHCHECK_AUTH_EXEMPT", False) is True
+                    and request.method == "GET"
+                    and request.path == "/ready"
+                )
+            )
+            if not exempt:
+                user_id = session.get("_dataforge_user_id")
+                session_version = session.get("_dataforge_session_version")
+                user = get_user_by_id(current_app.config["DATABASE_PATH"], user_id) if user_id else None
+                if (
+                    not user
+                    or not session_version
+                    or not hmac.compare_digest(
+                        str(user.get("session_version", "")),
+                        str(session_version),
+                    )
+                ):
+                    session.clear()
+                    if request.path.startswith("/api/") or request.is_json:
+                        return jsonify({
+                            "error": "authentication_required",
+                            "message": "Sign in to access this workspace.",
+                        }), 401
+                    return redirect(url_for("pages.login"))
+                g.dataforge_user_id = user["id"]
+                g.dataforge_user = user
+
         elif access_mode == "public":
-            # No application-level login is required.
-            # CSRF, origin validation and response security headers remain active.
+            # Anonymous mode is supported for local development only.
+            # Production startup rejects it because this release has no
+            # anonymous tenant/ownership model.
             pass
 
         else:
-            current_app.logger.error(
-                "Unsupported ACCESS_MODE=%r", access_mode
-            )
-            return make_response(
-                "Invalid access-control configuration.",
-                503,
-            )
+            current_app.logger.error("Unsupported ACCESS_MODE=%r", access_mode)
+            return make_response("Invalid access-control configuration.", 503)
+
 
         if request.method in _CSRF_SAFE_METHODS:
             return None
