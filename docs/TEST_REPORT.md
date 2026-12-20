@@ -47,3 +47,18 @@ real desktop and mobile browsers, exercise keyboard and touch paths, and perform
 a non-sensitive end-to-end smoke test against the deployed Render service.
 Do not approve production release until those checks and the separate
 multi-user data-isolation remediation have their own evidence.
+
+
+## Premium experience exact-commit verification
+
+- Commit: `e1158815192b61cb8fec2f800930c13f649a871e`
+- Workflow: **DataForge CI**, run ID `50605873440`, push event on exact HEAD.
+- Result: completed successfully on 20 December 2026.
+- Pytest: **203 passed in 12.23 seconds**.
+- Python compilation, JavaScript syntax, immutable release archive and extracted release audit: passed.
+- Chromium/Playwright UI audit: passed. 55 screenshots across 375, 768, 1024, 1280 and 1440 px; no layout issues, browser console errors or uncaught page errors.
+
+Run: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50605873440
+Visual audit artifact: https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50605873440/artifacts/17358315402
+
+These checks apply to `e115881`, not the remediation branch. The remediation branch must pass its own exact-commit CI before merge.

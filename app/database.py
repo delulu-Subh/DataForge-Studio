@@ -160,8 +160,8 @@ def ensure_basic_user(path, username):
 def get_user_by_id(path, user_id):
     with connect(path) as conn:
         row = conn.execute(
-            "SELECT id,email,display_name,password_hash,auth_provider,auth_subject,"
-            "role,is_active,session_version,created_at,last_login_at "
+            "SELECT id,email,display_name,auth_provider,role,is_active,"
+            "session_version,created_at,last_login_at "
             "FROM users WHERE id=? AND is_active=1",
             (user_id,),
         ).fetchone()

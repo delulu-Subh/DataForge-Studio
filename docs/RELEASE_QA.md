@@ -193,3 +193,30 @@ exports and logs to that disk. Horizontal scaling is intentionally disabled
 because SQLite and the local filesystem are not a multi-instance storage
 architecture. The Blueprint uses a paid `0.5c-512mb` plan; deployment remains
 operator-controlled with `autoDeploy: false`.
+
+
+## Production-readiness remediation status (branch: production-readiness-remediation)
+
+The remediation branch adds backward-compatible user/ownership columns and a
+migration path for existing Basic-auth workspace records; account login,
+session revocation, CSRF-protected logout, throttled login attempts, and an
+interactive account provisioning command; fail-closed production public-mode
+rejection; persistent-volume startup/readiness guards; and cooperative job
+cancellation, stage-boundary deadlines and retry-by-new-job semantics.
+
+The branch also adds ownership, migration, authentication, cancellation and
+retry regressions. These changes are not accepted or deployable until the
+branch's own full pytest, compile, release-audit and browser CI checks pass.
+
+The live Render service was independently observed on the Free plan with no
+persistent disk, no health-check path, and no `DATAFORGE_INSTANCE_DIR`.
+The committed Blueprint expects paid `0.5c-512mb` and a 1 GB volume at
+`/var/data`. Do not switch the live service to
+`DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1` until that disk is attached and any
+current files are migrated. Paid infrastructure changes require operator
+billing authorization.
+
+The account-mode transition also requires an admin to be provisioned against
+the persistent database before changing `DATAFORGE_ACCESS_MODE` from
+`basic` to `accounts`. The first admin can claim legacy shared data using
+the provisioning script after a backup is taken.
