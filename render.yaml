@@ -73,3 +73,6 @@ services:
 
       - key: DATAFORGE_JOB_WORKERS
         value: "1"
+
+      - key: DATAFORGE_JOB_TIMEOUT_SECONDS
+        value: "900"

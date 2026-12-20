@@ -147,6 +147,9 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_ACTIVE_JOBS", 0)) <= 0:
         raise RuntimeError("MAX_ACTIVE_JOBS must be a positive integer.")
 
+    if int(app.config.get("JOB_TIMEOUT_SECONDS", 0)) <= 0:
+        raise RuntimeError("JOB_TIMEOUT_SECONDS must be a positive integer.")
+
     if app.config.get("REQUIRE_PERSISTENT_STORAGE") and not app.config.get("PERSISTENT_STORAGE_ROOT"):
         raise RuntimeError(
             "DATAFORGE_PERSISTENT_STORAGE_ROOT is required when "

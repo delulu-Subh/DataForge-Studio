@@ -183,3 +183,83 @@ def test_analysis_submission_returns_429_when_atomic_capacity_is_full(isolated_a
     assert second.get_json()["limit"] == 1
     assert app.extensions["dataforge_jobs"].repository.count_active_jobs() == 1
 
+
+
+def test_job_can_be_cancelled_while_queued_and_terminal_status_is_visible(
+    isolated_app_factory, monkeypatch
+):
+    app = isolated_app_factory()
+    client = app.test_client()
+    dataset = upload_sales(client)
+
+    class HoldingExecutor:
+        def submit(self, *_args, **_kwargs):
+            return object()
+
+    monkeypatch.setattr(app.extensions["dataforge_jobs"], "executor", HoldingExecutor())
+    config = client.get(
+        f"/api/v1/datasets/{dataset['id']}/default-config"
+    ).get_json()["config"]
+    started = client.post(
+        "/api/v1/analysis",
+        json={"dataset_id": dataset["id"], "config": config},
+        headers=csrf_headers(client),
+    )
+    assert started.status_code == 202
+    job_id = started.get_json()["job_id"]
+
+    cancelled = client.post(
+        f"/api/v1/jobs/{job_id}/cancel",
+        headers=csrf_headers(client),
+    )
+    assert cancelled.status_code == 202
+    assert cancelled.get_json()["status"] == "cancelled"
+    job = client.get(f"/api/v1/jobs/{job_id}").get_json()["job"]
+    assert job["status"] == "cancelled"
+    assert job["stage"] == "cancelled"
+
+
+def test_failed_job_can_be_resubmitted_with_its_saved_configuration(
+    isolated_app_factory, monkeypatch
+):
+    from app.repositories import Repository
+
+    app = isolated_app_factory()
+    client = app.test_client()
+    dataset = upload_sales(client)
+
+    class HoldingExecutor:
+        def submit(self, *_args, **_kwargs):
+            return object()
+
+    manager = app.extensions["dataforge_jobs"]
+    monkeypatch.setattr(manager, "executor", HoldingExecutor())
+    config = client.get(
+        f"/api/v1/datasets/{dataset['id']}/default-config"
+    ).get_json()["config"]
+    started = client.post(
+        "/api/v1/analysis",
+        json={"dataset_id": dataset["id"], "config": config},
+        headers=csrf_headers(client),
+    )
+    previous_id = started.get_json()["job_id"]
+    Repository(app.config["DATABASE_PATH"]).update_job(
+        previous_id,
+        status="failed",
+        progress=100,
+        stage="failed",
+        error="simulated failure",
+        finished_at="2026-12-20T00:00:00+00:00",
+    )
+
+    retried = client.post(
+        f"/api/v1/jobs/{previous_id}/retry",
+        headers=csrf_headers(client),
+    )
+    assert retried.status_code == 202
+    new_id = retried.get_json()["job_id"]
+    assert new_id != previous_id
+    assert retried.get_json()["retry_of"] == previous_id
+    new_job = client.get(f"/api/v1/jobs/{new_id}").get_json()["job"]
+    assert new_job["status"] == "queued"
+    assert new_job["config"] == config

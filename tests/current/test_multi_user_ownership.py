@@ -222,3 +222,45 @@ def test_basic_auth_migration_assigns_legacy_unowned_rows_to_shared_owner(tmp_pa
     assert row["owner_id"] == owner_id
     assert Repository(database_path, owner_id=owner_id).get_dataset(record["id"]) is not None
     assert Repository(database_path, owner_id="different-owner").get_dataset(record["id"]) is None
+
+
+def test_legacy_database_migration_preserves_dataset_and_adds_owner_column(tmp_path):
+    import sqlite3
+
+    database_path = tmp_path / "pre-ownership.sqlite3"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """CREATE TABLE datasets (
+                id TEXT PRIMARY KEY, filename TEXT NOT NULL, stored_name TEXT NOT NULL,
+                extension TEXT NOT NULL, file_size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+                row_count INTEGER NOT NULL, column_count INTEGER NOT NULL,
+                created_at TEXT NOT NULL, profile_json TEXT NOT NULL
+            )"""
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,filename,stored_name,extension,file_size,sha256,row_count,
+                column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (
+                "b" * 32, "retained.csv", "retained.csv", "csv", 12,
+                "legacy-digest", 2, 1, "2026-12-19T00:00:00+00:00",
+                '{"row_count":2,"columns":[]}',
+            ),
+        )
+
+    init_db(database_path)
+    owner_id = ensure_basic_user(database_path, "migration-admin")
+    with connect(database_path) as connection:
+        row = connection.execute(
+            "SELECT filename,owner_id FROM datasets WHERE id=?",
+            ("b" * 32,),
+        ).fetchone()
+        indexes = {
+            item["name"] for item in connection.execute(
+                "PRAGMA index_list(datasets)"
+            ).fetchall()
+        }
+    assert row["filename"] == "retained.csv"
+    assert row["owner_id"] == owner_id
+    assert "idx_datasets_owner_created" in indexes

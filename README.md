@@ -176,6 +176,7 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_MAX_ROWS`
 - `DATAFORGE_JOB_WORKERS`
 - `DATAFORGE_MAX_ACTIVE_JOBS`
+- `DATAFORGE_JOB_TIMEOUT_SECONDS` (cooperative deadline checked between analysis stages)
 - `DATAFORGE_HOST`
 - `DATAFORGE_PORT`
 - `DATAFORGE_DEBUG`
