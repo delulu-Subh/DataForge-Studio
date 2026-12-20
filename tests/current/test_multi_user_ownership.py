@@ -240,20 +240,58 @@ def test_account_login_throttles_repeated_invalid_passwords(isolated_app_factory
     assert blocked.status_code == 429
 
 
-def test_production_rejects_anonymous_public_mode(isolated_app_factory):
-    import pytest
+def test_production_public_mode_has_no_login_and_isolates_guest_workspaces(isolated_app_factory):
+    app = isolated_app_factory({
+        "ENVIRONMENT": "production",
+        "SECRET_KEY": "production-secret-key-that-is-at-least-32-characters",
+        "SESSION_COOKIE_SECURE": True,
+        "DEBUG": False,
+        "ACCESS_MODE": "public",
+        "TRUSTED_PROXY_COUNT": 1,
+        "USE_PROXY_FIX": True,
+        "CSRF_ENABLED": True,
+    })
+    first = app.test_client()
+    second = app.test_client()
+    base_url = "https://dataforge.example.test"
 
-    with pytest.raises(RuntimeError, match="public mode"):
-        isolated_app_factory({
-            "ENVIRONMENT": "production",
-            "SECRET_KEY": "production-secret-key-that-is-at-least-32-characters",
-            "SESSION_COOKIE_SECURE": True,
-            "DEBUG": False,
-            "ACCESS_MODE": "public",
-            "TRUSTED_PROXY_COUNT": 1,
-            "USE_PROXY_FIX": True,
-            "CSRF_ENABLED": True,
-        })
+    first_response = first.get("/workspace", base_url=base_url)
+    second_response = second.get("/workspace", base_url=base_url)
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    assert "WWW-Authenticate" not in first_response.headers
+    assert "Secure" in first_response.headers.get("Set-Cookie", "")
+    assert first.get("/login", base_url=base_url).status_code == 404
+
+    with first.session_transaction(base_url=base_url) as first_session:
+        first_owner = first_session["_dataforge_guest_user_id"]
+    with second.session_transaction(base_url=base_url) as second_session:
+        second_owner = second_session["_dataforge_guest_user_id"]
+    assert first_owner != second_owner
+    assert first_owner.startswith("guest_")
+    assert second_owner.startswith("guest_")
+
+    first_dataset = uuid.uuid4().hex
+    Repository(app.config["DATABASE_PATH"], owner_id=first_owner).create_dataset(
+        _dataset_record(first_dataset, "first-visitor.csv")
+    )
+
+    first_listing = first.get("/api/v1/datasets", base_url=base_url)
+    second_listing = second.get("/api/v1/datasets", base_url=base_url)
+    assert [item["id"] for item in first_listing.get_json()["datasets"]] == [first_dataset]
+    assert second_listing.get_json()["datasets"] == []
+    assert first.get(f"/datasets/{first_dataset}", base_url=base_url).status_code == 200
+    assert second.get(f"/datasets/{first_dataset}", base_url=base_url).status_code == 404
+
+    # Public access still requires a session CSRF token for state changes.
+    rejected = first.post(
+        "/api/v1/analysis",
+        json={"dataset_id": first_dataset, "config": {}},
+        base_url=base_url,
+    )
+    assert rejected.status_code == 400
+    assert rejected.get_json()["error"] == "CSRF token missing or invalid"
 
 
 def test_basic_auth_migration_assigns_legacy_unowned_rows_to_shared_owner(tmp_path):
