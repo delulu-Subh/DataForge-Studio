@@ -168,8 +168,50 @@ def main() -> int:
                 results["component_checks"]["settings_diagnostics"] = page.locator("#diagnostics-output").is_visible()
 
                 # Run through every page at every requested width and capture screenshots.
+                # The cinematic landing page and the actual standalone workspace use live data.
+                page.goto(f"{base_url}/", wait_until="networkidle")
+                results["component_checks"]["seven_scene_homepage"] = (
+                    page.locator("[data-story-panel]").count() == 7
+                    and page.locator("#fibre-canvas").count() == 1
+                    and page.locator(".ambrel-links a").count() == 5
+                )
+                page.screenshot(path=str(output_dir / "homepage-story-hero.png"), animations="disabled")
+                page.goto(f"{base_url}/workspace", wait_until="networkidle")
+                results["component_checks"]["standalone_workspace"] = (
+                    page.locator(".workspace-overview").is_visible()
+                    and page.locator(".forge-kpis .forge-kpi").count() == 4
+                )
+                page.screenshot(path=str(output_dir / "workspace-overview.png"), full_page=True, animations="disabled")
+
+                # Reduced motion must expose the complete content without requiring scroll animation.
+                reduced_page = context.new_page()
+                reduced_page.emulate_media(reduced_motion="reduce")
+                reduced_page.goto(f"{base_url}/", wait_until="networkidle")
+                reduced_page.wait_for_selector(".ambrel-stage.fibre-reduced-motion")
+                results["component_checks"]["reduced_motion_static_story"] = (
+                    reduced_page.locator("[data-story-panel]:visible").count() == 7
+                    and reduced_page.locator(".forge-dashboard").is_visible()
+                )
+                reduced_page.screenshot(path=str(output_dir / "homepage-reduced-motion.png"), full_page=True, animations="disabled")
+                reduced_page.close()
+
+                # Exercise the no-WebGL2 fallback in an isolated context.
+                fallback_context = browser.new_context(viewport={"width": 1280, "height": 900})
+                fallback_context.add_init_script("""
+                  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+                  HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+                    if (type === "webgl2") return null;
+                    return originalGetContext.call(this, type, ...args);
+                  };
+                """)
+                fallback_page = fallback_context.new_page()
+                fallback_page.goto(f"{base_url}/", wait_until="networkidle")
+                results["component_checks"]["webgl2_fallback"] = fallback_page.locator(".ambrel-stage.fibre-webgl-fallback").is_visible()
+                fallback_page.screenshot(path=str(output_dir / "homepage-webgl-fallback.png"), animations="disabled")
+                fallback_context.close()
+
                 routes = [
-                    "/", "/datasets", f"/datasets/{dataset_id}",
+                    "/", "/workspace", "/datasets", f"/datasets/{dataset_id}",
                     f"/datasets/{dataset_id}/explorer",
                     f"/datasets/{dataset_id}/analysis",
                     "/reports", report_url.replace(base_url, ""),
@@ -220,7 +262,7 @@ def main() -> int:
                         }""")
                         screenshot_name = f"{width}-{index:02d}-{route.strip('/').replace('/', '-') or 'home'}.png"
                         await_path = output_dir / screenshot_name
-                        page.screenshot(path=str(await_path), full_page=True, animations="disabled")
+                        page.screenshot(path=str(await_path), full_page=(route != "/"), animations="disabled")
                         if layout["pageScrollWidth"] > width:
                             results["layout_issues"].append({
                                 "viewport": width, "route": route,

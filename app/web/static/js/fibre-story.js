@@ -71,7 +71,7 @@ function resize(){
 function fan(s,t,tau,time){
  const spread=mix(.48,1.02,smooth(2.1,4.4,tau));
  return {x:1.03-t*(.56+s.depth*.08)+Math.sin(t*5+s.phase)*.012*t,
- y:(mobile?.37:.52)+s.side*spread*t*.82+Math.sin(t*(3.2+s.depth*1.8)+s.phase-time*1.4)*(.012+.066*smooth(3.1,4.8,tau))*t+.09*t*t+s.depth*.035*t};
+ y:(mobile ? 0.37 : 0.52)+s.side*spread*t*.82+Math.sin(t*(3.2+s.depth*1.8)+s.phase-time*1.4)*(.012+.066*smooth(3.1,4.8,tau))*t+.09*t*t+s.depth*.035*t};
 }
 function wall(s,t,tau,time){
  const depth=mix(.82,1.16,s.depth);

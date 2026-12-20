@@ -46,3 +46,35 @@ jobs:
               source.extractall(target)
           PY
           python scripts/release_audit.py --root /tmp/dataforge-release/extracted/DATAFORGE
+
+  ui-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-render.txt
+            pyproject.toml
+      - name: Install UI test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[ui-test]"
+      - name: Install Chromium
+        run: python -m playwright install --with-deps chromium
+      - name: Run browser, component and responsive audit
+        run: python scripts/visual_audit.py
+      - name: Upload visual audit screenshots and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dataforge-ui-audit
+          path: artifacts/ui-audit/
+          if-no-files-found: warn
+          retention-days: 14
