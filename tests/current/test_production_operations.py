@@ -144,3 +144,36 @@ def test_wsgi_entrypoint_rejects_anonymous_public_mode(monkeypatch):
 
     with pytest.raises(RuntimeError, match="basic or accounts"):
         runpy.run_path(str(Path(__file__).resolve().parents[2] / "wsgi.py"))
+
+
+
+def test_account_provisioning_cli_uses_application_database_path(
+    monkeypatch, tmp_path
+):
+    import getpass
+    import runpy
+    import sys
+
+    database_path = tmp_path / "production-instance" / "database.sqlite3"
+    monkeypatch.setenv("DATAFORGE_DATABASE_PATH", str(database_path))
+    monkeypatch.setattr(getpass, "getpass", lambda _prompt: "a-secure-password-123")
+    script = Path(__file__).resolve().parents[2] / "ops" / "create_dataforge_user.py"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(script), "--email", "admin@example.test", "--role", "admin"],
+    )
+
+    namespace = runpy.run_path(str(script), run_name="dataforge_account_provision_test")
+    assert namespace["main"]() == 0
+
+    from app.database import connect
+
+    with connect(database_path) as connection:
+        row = connection.execute(
+            "SELECT email,role,auth_provider FROM users WHERE email=?",
+            ("admin@example.test",),
+        ).fetchone()
+    assert row["email"] == "admin@example.test"
+    assert row["role"] == "admin"
+    assert row["auth_provider"] == "password"
