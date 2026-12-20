@@ -1,5 +1,6 @@
 import hashlib
 import sqlite3
+import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -158,6 +159,27 @@ def ensure_basic_user(path, username):
                 f"UPDATE {table} SET owner_id=? WHERE owner_id IS NULL OR owner_id<>?",
                 (user_id, user_id),
             )
+    return user_id
+
+
+def ensure_anonymous_user(path):
+    """Create an isolated guest principal for one anonymous browser session.
+
+    The opaque random identifier is stored in Flask's signed session cookie.
+    Dataset, job, run and report ownership therefore uses the same database
+    boundary as registered accounts without asking visitors to log in.
+    """
+    token = uuid.uuid4().hex
+    user_id = f"anonymous_{token}"
+    email = f"anonymous-{token}@anonymous.invalid"
+    created_at = now_iso()
+    with connect(path) as conn:
+        conn.execute(
+            """INSERT INTO users
+               (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
+               VALUES(?,?,?,'anonymous',?,'member',1,?)""",
+            (user_id, email, "Guest workspace", token, created_at),
+        )
     return user_id
 
 
