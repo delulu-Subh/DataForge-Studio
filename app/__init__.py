@@ -113,11 +113,9 @@ def _validate_runtime_configuration(app: Flask) -> None:
         if app.config.get("DEBUG", False):
             raise RuntimeError("DEBUG must be disabled in production.")
 
-        if access_mode not in {"basic", "accounts"}:
+        if access_mode not in {"basic", "accounts", "public"}:
             raise RuntimeError(
-                "Production requires DATAFORGE_ACCESS_MODE=basic or accounts. "
-                "Anonymous public mode is disabled until a separate read-only demo "
-                "and ownership boundary are implemented."
+                "Production requires DATAFORGE_ACCESS_MODE=basic, accounts, or public."
             )
 
         if int(app.config.get("TRUSTED_PROXY_COUNT", 0)) < 1:
