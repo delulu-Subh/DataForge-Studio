@@ -149,10 +149,14 @@ def ensure_basic_user(path, username):
                VALUES(?,?,?,'basic',?,'admin',1,?)""",
             (user_id, email, normalized, normalized, now_iso()),
         )
+        # Basic Auth is deliberately a single shared workspace. If an
+        # operator rolls back from individual accounts to Basic mode, all
+        # records become visible to that one shared principal. Returning to
+        # accounts mode requires an explicit --claim-legacy reassignment.
         for table in ("datasets", "jobs", "analysis_runs", "reports"):
             conn.execute(
-                f"UPDATE {table} SET owner_id=? WHERE owner_id IS NULL",
-                (user_id,),
+                f"UPDATE {table} SET owner_id=? WHERE owner_id IS NULL OR owner_id<>?",
+                (user_id, user_id),
             )
     return user_id
 

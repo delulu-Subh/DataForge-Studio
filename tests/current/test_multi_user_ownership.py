@@ -324,3 +324,17 @@ def test_job_records_and_cancel_requests_are_owner_scoped(isolated_app_factory):
     assert repo_a.get_job(job_id)["status"] == "queued"
     assert repo_a.request_job_cancel(job_id) == "cancelled"
     assert repo_b.list_jobs() == []
+
+
+
+def test_switching_to_basic_mode_collapses_accounts_into_one_shared_owner(tmp_path):
+    database_path = tmp_path / "shared-basic.sqlite3"
+    init_db(database_path)
+    account_owner = _add_user(database_path, "account-owner@example.test", role="admin")
+    record = _dataset_record("c" * 32, "account-data.csv")
+    Repository(database_path, owner_id=account_owner).create_dataset(record)
+
+    shared_owner = ensure_basic_user(database_path, "shared-admin")
+
+    assert Repository(database_path, owner_id=shared_owner).get_dataset(record["id"]) is not None
+    assert Repository(database_path, owner_id=account_owner).get_dataset(record["id"]) is None
