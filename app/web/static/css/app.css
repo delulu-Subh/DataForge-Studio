@@ -1839,7 +1839,7 @@ select option { background: #151210; color: var(--fg); }
   .main-area { margin-left: 0; }
   .topbar { left: 0; }
   .topbar-actions { top: 17px; right: 16px; }
-  .content-wrap { padding: 22px 18px 38px; }
+  .content-wrap { padding: 68px 18px 38px; }
   .page-heading { padding-right: 0; }
   .overview-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .overview-content-grid { grid-template-columns: 1fr; }
