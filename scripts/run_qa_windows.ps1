@@ -121,6 +121,9 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
     Write-Host "Running backup integrity regression tests..." -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "scripts\test_backup_integrity.ps1")
 
+    Write-Host "Running backup/restore end-to-end tests..." -ForegroundColor Cyan
+    & (Join-Path $ProjectRoot "scripts\test_backup_restore_workflow.ps1")
+
     Write-Host "Running complete pytest suite..." -ForegroundColor Cyan
     & $QaPython -m compileall -q app run.py scripts
     if ($LASTEXITCODE -ne 0) {
