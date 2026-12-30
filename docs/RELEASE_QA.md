@@ -296,3 +296,10 @@ The maintenance check must execute in the web service's persistent-storage conte
 The XLSX/XLSM preflight no longer relies on ZIP central-directory uncompressed-size fields as its byte limit. It reads the raw compressed byte span for each stored/DEFLATE member and incrementally decodes it with an output ceiling; the measured output is checked against the configured total expansion and compression-ratio limits, then compared with the declared size and CRC. Unsupported compression methods fail closed. A regression fixture deliberately understates the central-directory uncompressed size while retaining the original local header and DEFLATE bytes; preflight must reject the actual expanded output before openpyxl is invoked.
 
 The PowerShell backup verifier similarly counts actual emitted member bytes while reading each ZIP member to completion, enforces the configured expansion/compression limits, and checks emitted length against the ZIP entry metadata before publishing or restoring.
+
+
+## SQLite integrity gate for backups
+
+The backup operator now runs SQLite PRAGMA quick_check in read-only mode against every staged .sqlite, .sqlite3 and .db file before creating the ZIP. A corrupt or unreadable database stops publication; no new archive/checksum is published. The backup manifest records whether SQLite integrity was checked and the number of discovered database files.
+
+The Windows end-to-end recovery test creates a sample SQLite database, verifies that a deliberately corrupt database prevents backup publication, changes the live database after taking a good backup, restores, and verifies the original database content. The same test checks the upload/report filesystem roots, pre-restore safety archive and checksum, and corrupt-archive rejection.
