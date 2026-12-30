@@ -45,10 +45,31 @@ try {
     $checksumPath = "$ArchivePath.sha256"
     $checksumDigest = $null
     if (Test-Path -LiteralPath $checksumPath -PathType Leaf) {
-        # Validate both the named source archive and the exact staged snapshot.
         $null = Test-DataForgeBackupChecksum -ArchivePath $ArchivePath -ChecksumPath $checksumPath
         $checksumLine = Get-Content -LiteralPath $checksumPath -TotalCount 1
-        if ($checksumLine -notmatch '^\s*([0-9a-fA-F]{64})(?:\s+\*?.+)?\s*
+        if ($checksumLine -notmatch '^\s*([0-9a-fA-F]{64})(?:\s+\*?.+)?\s*$') {
+            throw "Backup checksum file has an invalid format."
+        }
+        $checksumDigest = $Matches[1].ToLowerInvariant()
+    }
+    elseif ($RequireChecksum) {
+        throw "A SHA-256 sidecar is required. Expected: $checksumPath"
+    }
+    else {
+        Write-Warning "No SHA-256 sidecar found. This legacy backup will be restored without external checksum verification."
+    }
+
+    Copy-Item -LiteralPath $ArchivePath -Destination $archiveSnapshot
+    if ($checksumDigest) {
+        $snapshotChecksumPath = Join-Path $stage "backup-snapshot.sha256"
+        Set-Content -LiteralPath $snapshotChecksumPath -Value $checksumDigest -Encoding ASCII
+        $null = Test-DataForgeBackupChecksum -ArchivePath $archiveSnapshot -ChecksumPath $snapshotChecksumPath
+    }
+
+    $archiveVerification = Assert-DataForgeBackupArchive -ArchivePath $archiveSnapshot
+    Write-Output "Validated archive entries: $($archiveVerification.EntryCount); expanded bytes: $($archiveVerification.ExpandedBytes)"
+
+    $zip = [IO.Compression.ZipFile]::OpenRead($archiveSnapshot)
     try {
         $entries = @($zip.Entries)
         $validatedEntries = @(Get-DataForgeValidatedArchiveEntries -Entries $entries)
