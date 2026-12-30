@@ -1579,7 +1579,6 @@ def read_excel_page(
     page_rows: list[tuple[int, tuple[Any, ...]]] = []
     selected_parts: list[pd.DataFrame] = []
     row_batch: list[tuple[Any, ...]] = []
-    pending_blank_rows: list[tuple[Any, ...]] = []
     matched_rows = 0
     header_values: tuple[Any, ...] | None = None
     last_nonempty_row = 0
@@ -1691,17 +1690,12 @@ def read_excel_page(
                 if page_offset <= physical_data_rows - 1 < page_end:
                     page_rows.append((physical_data_rows - 1, row_values))
             elif nonempty_positions:
-                if pending_blank_rows:
-                    row_batch.extend(pending_blank_rows)
-                    pending_blank_rows.clear()
                 row_batch.append(row_values)
                 if len(row_batch) >= 2_000:
                     process_excel_batch(row_batch)
                     row_batch.clear()
-            else:
-                # Delay blank rows until a later non-empty row proves they are
-                # internal; trailing worksheet blanks are excluded like pandas.
-                pending_blank_rows.append(row_values)
+            # Fully blank worksheet rows are skipped, matching pandas' default
+            # blank-row handling and avoiding an unbounded pending-blank buffer.
     except DatasetReadError:
         raise
     except Exception as exc:
