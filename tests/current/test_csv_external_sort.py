@@ -70,16 +70,17 @@ def test_disk_backed_boolean_sort_handles_nullable_boolean_values(tmp_path):
     assert frame["customer"].tolist() == ["B", "A", "C"]
 
 
-def test_disk_backed_sort_declines_object_columns_to_preserve_inference(tmp_path):
+def test_disk_backed_sort_supports_explicit_text_columns(tmp_path):
     path = tmp_path / "object-sort.csv"
     path.write_text("label\nbeta\nalpha\n", encoding="utf-8")
-    with pytest.raises(DatasetSortUnsupported, match="numeric or boolean"):
-        read_csv_sorted_page(
-            path, "csv", sort_by="label", ascending=True,
-            offset=0, limit=10,
-            dtype_map={"label": "object"},
-            reader_options=reader_options(), temp_dir=tmp_path,
-        )
+    frame, total_rows = read_csv_sorted_page(
+        path, "csv", sort_by="label", ascending=True,
+        offset=0, limit=10,
+        dtype_map={"label": "object"},
+        reader_options=reader_options(), temp_dir=tmp_path,
+    )
+    assert total_rows == 2
+    assert frame["label"].tolist() == ["alpha", "beta"]
 
 
 def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_path):
@@ -186,24 +187,24 @@ def test_disk_backed_sorted_export_supports_descending_and_header_only(tmp_path)
     assert output.count(b"\r\n") == 1
 
 
-def test_disk_backed_sorted_export_declines_object_sort_columns(tmp_path):
-    from app.data.readers import iter_csv_sorted_export, DatasetSortUnsupported
+def test_disk_backed_sorted_export_supports_text_sort_columns(tmp_path):
+    from app.data.readers import iter_csv_sorted_export
 
     path = tmp_path / "object-sort-export.csv"
     path.write_text("name,amount\nbeta,2\nalpha,1\n", encoding="utf-8")
-    with pytest.raises(DatasetSortUnsupported, match="numeric or boolean"):
-        b"".join(
-            iter_csv_sorted_export(
-                path,
-                "csv",
-                sort_by="name",
-                ascending=True,
-                columns=["name", "amount"],
-                dtype_map={"name": "object", "amount": "int64"},
-                reader_options=reader_options(),
-                temp_dir=tmp_path,
-            )
+    output = b"".join(
+        iter_csv_sorted_export(
+            path,
+            "csv",
+            sort_by="name",
+            ascending=True,
+            columns=["name", "amount"],
+            dtype_map={"name": "object", "amount": "int64"},
+            reader_options=reader_options(),
+            temp_dir=tmp_path,
         )
+    )
+    assert output.endswith(b"alpha,1\r\nbeta,2\r\n")
 
 
 
@@ -241,7 +242,7 @@ def test_disk_backed_sorted_export_enforces_temporary_database_limit(tmp_path):
 
 def test_disk_backed_text_sort_is_stable_and_uses_unicode_binary_order(tmp_path):
     path = tmp_path / "text-sort.csv"
-    path.write_text("label\\nbeta\\nalpha\\nä\\nalpha\\n", encoding="utf-8")
+    path.write_text("label\nbeta\nalpha\nä\nalpha\n", encoding="utf-8")
     frame, total_rows = read_csv_sorted_page(
         path,
         "csv",
@@ -259,7 +260,7 @@ def test_disk_backed_text_sort_is_stable_and_uses_unicode_binary_order(tmp_path)
 
 def test_disk_backed_text_sort_declines_non_string_transform_values(tmp_path):
     path = tmp_path / "mixed-object-sort.csv"
-    path.write_text("label\\nbeta\\nalpha\\n", encoding="utf-8")
+    path.write_text("label\nbeta\nalpha\n", encoding="utf-8")
     with pytest.raises(DatasetSortUnsupported, match="non-string values"):
         read_csv_sorted_page(
             path,
@@ -281,11 +282,11 @@ def test_disk_backed_text_sorted_export_preserves_stable_order_and_formula_safet
 
     path = tmp_path / "text-sort-export.csv"
     path.write_text(
-        "label,amount\\n"
-        "beta,2\\n"
-        "alpha,1\\n"
-        "@formula,3\\n"
-        "alpha,4\\n",
+        "label,amount\n"
+        "beta,2\n"
+        "alpha,1\n"
+        "@formula,3\n"
+        "alpha,4\n",
         encoding="utf-8",
     )
     streamed = b"".join(

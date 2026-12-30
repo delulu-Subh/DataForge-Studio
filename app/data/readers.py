@@ -605,9 +605,11 @@ def read_csv_sorted_page(
     if dtype in boolean_dtypes:
         sort_kind = "boolean"
         sort_column = "sort_integer"
+        sort_dtype_map = dtype_map
     elif dtype in integer_dtypes:
         sort_kind = "integer"
         sort_column = "sort_integer"
+        sort_dtype_map = dtype_map
     elif dtype in real_dtypes:
         sort_kind = "real"
         sort_column = "sort_real"
@@ -616,8 +618,7 @@ def read_csv_sorted_page(
         sort_kind = "text"
         sort_column = "sort_text"
         sort_dtype_map = dict(dtype_map or {})
-        sort_dtype_map.pop(sort_by, None)
-        sort_dtype_map = sort_dtype_map or None
+        sort_dtype_map[sort_by] = dtype
     else:
         sort_dtype_map = dtype_map
         raise DatasetSortUnsupported(
@@ -863,16 +864,17 @@ def iter_csv_sorted_export(
     }
     if dtype in boolean_dtypes:
         sort_kind, sort_column = "boolean", "sort_integer"
+        sort_dtype_map = dtype_map
     elif dtype in integer_dtypes:
         sort_kind, sort_column = "integer", "sort_integer"
+        sort_dtype_map = dtype_map
     elif dtype in real_dtypes:
         sort_kind, sort_column = "real", "sort_real"
         sort_dtype_map = dtype_map
     elif dtype in {"object", "string"}:
         sort_kind, sort_column = "text", "sort_text"
         sort_dtype_map = dict(dtype_map or {})
-        sort_dtype_map.pop(sort_by, None)
-        sort_dtype_map = sort_dtype_map or None
+        sort_dtype_map[sort_by] = dtype
     else:
         sort_dtype_map = dtype_map
         raise DatasetSortUnsupported(

@@ -550,6 +550,7 @@ def test_csv_data_explorer_text_sorted_export_streams_without_full_dataframe(
     )
     assert response.status_code == 200
     table = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
-    names = [row[0] for row in table[1:]]
-    assert names == sorted(names)
+    region_index = table[0].index("Region")
+    regions = [row[region_index] for row in table[1:]]
+    assert regions == sorted(regions)
     assert len(table) == dataset["row_count"] + 1
