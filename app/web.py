@@ -563,16 +563,31 @@ def delete_dataset(dataset_id):
             "running_jobs_cancelling": len(running_cancelling),
         }), 409
 
-    linked_runs = repository.list_runs(dataset_id=dataset_id, limit=100000)
-    if not repository.delete_dataset(dataset_id):
+    deletion = repository.delete_dataset_and_enqueue_cleanup(dataset_id)
+    if deletion is None:
         return jsonify({"error": "delete_failed"}), 409
-    (Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"]).unlink(missing_ok=True)
-    for run in linked_runs:
-        run_id=run["id"]
-        if re.fullmatch(r"[0-9a-f]{32}", run_id):
-            shutil.rmtree(Path(current_app.config["REPORT_FOLDER"])/run_id, ignore_errors=True)
-            (Path(current_app.config["RUN_FOLDER"])/f"{run_id}.json").unlink(missing_ok=True)
-    return jsonify({"deleted":True,"dataset_id":dataset_id,"deleted_analysis_runs":len(linked_runs)})
+
+    from .maintenance import process_pending_file_cleanup
+    cleanup = process_pending_file_cleanup(
+        current_app.config["DATABASE_PATH"],
+        {
+            "uploads": current_app.config["UPLOAD_FOLDER"],
+            "reports": current_app.config["REPORT_FOLDER"],
+            "runs": current_app.config["RUN_FOLDER"],
+        },
+        logger=current_app.logger,
+    )
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        pending_count = int(
+            connection.execute("SELECT COUNT(*) FROM pending_file_cleanup").fetchone()[0]
+        )
+    return jsonify({
+        "deleted": True,
+        "dataset_id": dataset_id,
+        "deleted_analysis_runs": deletion["deleted_analysis_runs"],
+        "cleanup_pending": pending_count,
+        "cleanup_failures_this_request": cleanup["failed"],
+    })
 
 @api.get("/datasets/<dataset_id>/default-config")
 def get_default_config(dataset_id):
@@ -735,12 +750,31 @@ def download_report(run_id,kind):
 
 @api.delete("/history/<run_id>")
 def delete_analysis_run(run_id):
-    if not re.fullmatch(r"[0-9a-f]{32}", run_id): abort(404)
-    if not repo().get_run(run_id): return jsonify({"error":"run_not_found"}),404
-    if not repo().delete_run(run_id): return jsonify({"error":"delete_failed"}),409
-    shutil.rmtree(Path(current_app.config["REPORT_FOLDER"])/run_id, ignore_errors=True)
-    (Path(current_app.config["RUN_FOLDER"])/f"{run_id}.json").unlink(missing_ok=True)
-    return jsonify({"deleted":True,"run_id":run_id})
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        abort(404)
+    if not repo().delete_run_and_enqueue_cleanup(run_id):
+        return jsonify({"error": "run_not_found"}), 404
+
+    from .maintenance import process_pending_file_cleanup
+    cleanup = process_pending_file_cleanup(
+        current_app.config["DATABASE_PATH"],
+        {
+            "uploads": current_app.config["UPLOAD_FOLDER"],
+            "reports": current_app.config["REPORT_FOLDER"],
+            "runs": current_app.config["RUN_FOLDER"],
+        },
+        logger=current_app.logger,
+    )
+    with connect(current_app.config["DATABASE_PATH"]) as connection:
+        pending_count = int(
+            connection.execute("SELECT COUNT(*) FROM pending_file_cleanup").fetchone()[0]
+        )
+    return jsonify({
+        "deleted": True,
+        "run_id": run_id,
+        "cleanup_pending": pending_count,
+        "cleanup_failures_this_request": cleanup["failed"],
+    })
 
 
 @api.get("/history")
