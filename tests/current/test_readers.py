@@ -1387,3 +1387,34 @@ def test_iter_columnar_frames_caps_arrow_batches_before_pandas_conversion(
         ))
     assert observed["batch_size"] == 3
     assert observed["converted_rows"] == 2
+
+def test_disk_backed_sorted_page_respects_sqlite_spool_limit(tmp_path):
+    from app.data.readers import read_csv_sorted_page
+
+    path = tmp_path / "large-sort.csv"
+    pd.DataFrame({
+        "amount": list(range(5_000)),
+        "region": ["East"] * 5_000,
+    }).to_csv(path, index=False)
+
+    with pytest.raises(DatasetReadError, match="Unable to build a bounded sorted CSV page"):
+        read_csv_sorted_page(
+            path,
+            "csv",
+            sort_by="amount",
+            ascending=True,
+            offset=0,
+            limit=10,
+            dtype_map={"amount": "int64"},
+            reader_options={
+                "max_rows": 10_000,
+                "max_columns": 2,
+                "max_total_cells": 20_000,
+                "max_file_bytes": 10_000_000,
+                "max_field_chars": 1_048_576,
+                "max_record_bytes": 8_388_608,
+            },
+            temp_dir=tmp_path,
+            max_spool_bytes=4_096,
+        )
+    assert list(tmp_path.glob("dataforge-sort-*")) == []
