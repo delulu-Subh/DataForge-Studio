@@ -644,7 +644,12 @@ def _read_ipc(
                 max_columns=max_columns, max_total_cells=max_total_cells,
             )
 
-def _read_feather(\n    path: Path, max_rows: int | None, max_columns: int | None = None,\n    max_total_cells: int | None = None,\n) -> pd.DataFrame:
+def _read_feather(
+    path: Path,
+    max_rows: int | None,
+    max_columns: int | None = None,
+    max_total_cells: int | None = None,
+) -> pd.DataFrame:
     # Feather V2 is Arrow IPC file format and supports bounded batch reads.
     try:
         return _read_ipc(path, max_rows, max_columns, max_total_cells)
@@ -658,18 +663,20 @@ def _read_feather(\n    path: Path, max_rows: int | None, max_columns: int | Non
                 raise DatasetReadError(f"Unable to read Feather file: {exc}") from exc
 
         # Feather V1 does not expose a portable streaming API across supported
-        # PyArrow versions. Refuse a full-table load when a row cap is active;
-        # the operator can convert it to Feather V2 or Parquet instead.
+        # PyArrow versions. Refuse a full-table load when a row cap is active.
         raise DatasetReadError(
             "This Feather file does not support bounded Arrow IPC reads. "
             "Convert it to Feather V2 or Parquet before uploading so DataForge "
             "can enforce its row limit without loading the entire file."
         ) from ipc_error
 
-
-def _read_arrow(path: Path, max_rows: int | None) -> pd.DataFrame:
-    return _read_ipc(path, max_rows)
-
+def _read_arrow(
+    path: Path,
+    max_rows: int | None,
+    max_columns: int | None = None,
+    max_total_cells: int | None = None,
+) -> pd.DataFrame:
+    return _read_ipc(path, max_rows, max_columns, max_total_cells)
 
 def read_dataset(
     path: str | Path,
