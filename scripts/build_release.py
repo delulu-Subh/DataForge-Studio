@@ -81,6 +81,7 @@ SCRIPT_FILES = (
     "visual_audit.py",
     "test_restore_archive_validation.ps1",
     "test_backup_integrity.ps1",
+    "test_backup_restore_workflow.ps1",
     "expire_guest_workspaces.py",
 )
 
@@ -208,6 +209,7 @@ def validate_archive_names(names: list[str]) -> None:
         f"{ARCHIVE_ROOT}/docs/RENDER_DEPLOYMENT.md",
         f"{ARCHIVE_ROOT}/scripts/update_release_manifest.py",
         f"{ARCHIVE_ROOT}/scripts/test_backup_integrity.ps1",
+        f"{ARCHIVE_ROOT}/scripts/test_backup_restore_workflow.ps1",
         f"{ARCHIVE_ROOT}/scripts/expire_guest_workspaces.py",
         f"{ARCHIVE_ROOT}/ops/backup_integrity.ps1",
         f"{ARCHIVE_ROOT}/docs/DATASET_PARSER_LIMITS.md",
