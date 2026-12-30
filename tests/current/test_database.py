@@ -1,6 +1,9 @@
 import gc
 import sqlite3
 import warnings
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+import uuid
 
 import pytest
 
@@ -636,3 +639,170 @@ def test_service_wide_report_quota_reserves_jobs_across_guest_owners(tmp_path):
             max_total_analysis_runs=1,
         )
     assert Repository(database, owner_id="guest_b").get_job("job-b") is None
+
+
+
+def test_concurrent_dataset_quota_reservations_never_exceed_guest_limits(tmp_path):
+    database = tmp_path / "concurrent-guest-quota.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("guest-owner", "guest-owner@example.invalid", "now"),
+        )
+
+    callers = 24
+    limit = 4
+    barrier = Barrier(callers)
+
+    def upload_one(index):
+        dataset_id = uuid.uuid4().hex
+        record = {
+            "id": dataset_id,
+            "filename": f"{dataset_id}.csv",
+            "stored_name": f"{dataset_id}.csv",
+            "extension": "csv",
+            "file_size": 10,
+            "sha256": "test",
+            "row_count": 1,
+            "column_count": 1,
+            "created_at": "now",
+            "profile": {},
+        }
+        repository = Repository(database, owner_id="guest-owner")
+        barrier.wait(timeout=15)
+        try:
+            repository.create_dataset(
+                record,
+                max_datasets=limit,
+                max_storage_bytes=limit * 10,
+            )
+            return "accepted"
+        except WorkspaceQuotaExceeded:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        outcomes = list(pool.map(upload_one, range(callers)))
+
+    assert outcomes.count("accepted") == limit
+    assert outcomes.count("rejected") == callers - limit
+    with connect(database) as connection:
+        usage = connection.execute(
+            "SELECT COUNT(*),SUM(file_size) FROM datasets WHERE owner_id=?",
+            ("guest-owner",),
+        ).fetchone()
+    assert usage[0] == limit
+    assert usage[1] == limit * 10
+
+
+def test_concurrent_global_storage_quota_spans_guest_owners(tmp_path):
+    database = tmp_path / "concurrent-global-storage.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    owners = [f"guest-{index}" for index in range(8)]
+    with connect(database) as connection:
+        for owner in owners:
+            connection.execute(
+                "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+                (owner, f"{owner}@example.invalid", "now"),
+            )
+
+    callers = 24
+    limit_bytes = 40
+    barrier = Barrier(callers)
+
+    def upload_one(index):
+        owner = owners[index % len(owners)]
+        dataset_id = uuid.uuid4().hex
+        record = {
+            "id": dataset_id,
+            "filename": f"{dataset_id}.csv",
+            "stored_name": f"{dataset_id}.csv",
+            "extension": "csv",
+            "file_size": 10,
+            "sha256": "test",
+            "row_count": 1,
+            "column_count": 1,
+            "created_at": "now",
+            "profile": {},
+        }
+        repository = Repository(database, owner_id=owner)
+        barrier.wait(timeout=15)
+        try:
+            repository.create_dataset(record, max_total_storage_bytes=limit_bytes)
+            return "accepted"
+        except WorkspaceQuotaExceeded:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        outcomes = list(pool.map(upload_one, range(callers)))
+
+    assert outcomes.count("accepted") == limit_bytes // 10
+    assert outcomes.count("rejected") == callers - limit_bytes // 10
+    with connect(database) as connection:
+        total_bytes = connection.execute(
+            "SELECT COALESCE(SUM(file_size),0) FROM datasets"
+        ).fetchone()[0]
+    assert total_bytes == limit_bytes
+
+
+def test_concurrent_public_api_requests_never_exceed_ip_window_budget(tmp_path):
+    database = tmp_path / "concurrent-public-api.sqlite3"
+    init_db(database)
+    callers = 24
+    limit = 5
+    barrier = Barrier(callers)
+
+    def request_one(_index):
+        barrier.wait(timeout=15)
+        try:
+            check_public_api_rate_limit(
+                database,
+                remote_addr="203.0.113.240",
+                max_requests_per_minute=limit,
+            )
+            return "accepted"
+        except PublicApiRateLimitError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        outcomes = list(pool.map(request_one, range(callers)))
+
+    assert outcomes.count("accepted") == limit
+    assert outcomes.count("rejected") == callers - limit
+
+
+def test_concurrent_guest_creation_never_exceeds_per_ip_hourly_limit(tmp_path):
+    database = tmp_path / "concurrent-guest-issuance.sqlite3"
+    init_db(database)
+    callers = 24
+    limit = 4
+    barrier = Barrier(callers)
+
+    def create_one(index):
+        guest_id = "guest_" + f"{index + 1:032x}"
+        barrier.wait(timeout=15)
+        try:
+            ensure_public_guest(
+                database,
+                guest_id,
+                remote_addr="203.0.113.241",
+                max_per_hour=limit,
+            )
+            return "accepted"
+        except PublicGuestRateLimitError:
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        outcomes = list(pool.map(create_one, range(callers)))
+
+    assert outcomes.count("accepted") == limit
+    assert outcomes.count("rejected") == callers - limit
+    with sqlite3.connect(database) as connection:
+        issued = connection.execute(
+            "SELECT COUNT(*) FROM users WHERE auth_provider='anonymous'"
+        ).fetchone()[0]
+    assert issued == limit
