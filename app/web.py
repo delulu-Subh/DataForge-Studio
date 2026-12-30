@@ -520,19 +520,65 @@ def dataset_detail(dataset_id):
 
 @api.get("/datasets/<dataset_id>/preview")
 def dataset_preview(dataset_id):
-    dataset=repo().get_dataset(dataset_id)
-    if not dataset: return jsonify({"error":"dataset_not_found"}),404
+    dataset = repo().get_dataset(dataset_id)
+    if not dataset:
+        return jsonify({"error": "dataset_not_found"}), 404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000),max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH",250*1024*1024),max_field_chars=current_app.config.get("MAX_FIELD_CHARS",1_048_576),max_record_bytes=current_app.config.get("MAX_RECORD_BYTES",8_388_608),max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES",10_000),max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES",268_435_456),max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO",1_000))
-    except Exception as exc: return jsonify({"error":"read_failed","message":str(exc)}),422
-    try: offset=max(0,int(request.args.get("offset",0)))
-    except ValueError: offset=0
-    try: limit=min(200,max(1,int(request.args.get("limit",50))))
-    except ValueError: limit=50
-    records=[]
-    for row in frame.iloc[offset:offset+limit].to_dict(orient="records"):
-        records.append({str(k):_safe_cell(v) for k,v in row.items()})
-    return jsonify({"columns":list(frame.columns),"rows":records,"total_rows":len(frame),"offset":offset,"limit":limit})
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = min(200, max(1, int(request.args.get("limit", 50))))
+    except (TypeError, ValueError):
+        limit = 50
+
+    path = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
+    try:
+        if dataset["extension"].lower() in {"csv", "tsv", "txt"}:
+            frame, _ = read_csv_page(
+                path,
+                dataset["extension"],
+                offset=offset,
+                limit=limit,
+                max_rows=current_app.config["MAX_ROWS"],
+                max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+            )
+        else:
+            full_frame = read_dataset(
+                path,
+                dataset["extension"],
+                max_rows=current_app.config["MAX_ROWS"],
+                max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+                max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+                max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
+            )
+            frame = full_frame.iloc[offset:offset + limit]
+    except DatasetReadError as exc:
+        return jsonify({"error": "read_failed", "message": str(exc)}), 422
+    except Exception as exc:
+        current_app.logger.exception("Dataset preview failed")
+        return jsonify({"error": "read_failed", "message": str(exc)}), 422
+
+    records = [
+        {str(key): _safe_cell(value) for key, value in row.items()}
+        for row in frame.to_dict(orient="records")
+    ]
+    return jsonify({
+        "columns": list(frame.columns),
+        "rows": records,
+        "total_rows": int(dataset["row_count"]),
+        "offset": offset,
+        "limit": limit,
+    })
 
 @api.get("/datasets/<dataset_id>/records")
 def dataset_records(dataset_id):
