@@ -539,9 +539,16 @@ def export_dataset_view(dataset_id):
         if not isinstance(columns,list) or not columns or any(c not in frame.columns for c in columns):
             return jsonify({"error":"invalid_columns","message":"Select one or more valid dataset columns."}),400
         frame=frame[columns]
-        from .exports import export_frame_csv
-        data=export_frame_csv(frame)
-        return Response(data,mimetype="text/csv",headers={"Content-Disposition":f"attachment; filename={dataset['id'][:8]}-dataforge-export.csv"})
+        from .exports import iter_frame_csv
+        return Response(
+            iter_frame_csv(frame),
+            mimetype="text/csv",
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename={dataset['id'][:8]}-dataforge-export.csv"
+                )
+            },
+        )
     except Exception as exc:
         current_app.logger.exception("Dataset export failed")
         return jsonify({"error":"export_failed","message":str(exc)}),422
