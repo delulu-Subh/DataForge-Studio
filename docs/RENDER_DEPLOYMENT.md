@@ -13,8 +13,8 @@ managed HTTPS load balancer.
 - **TLS:** terminated by Render; the application trusts one forwarded proxy hop.
 - **Access:** Public visitors do not enter a username or password. Each browser receives a signed anonymous guest session and an owner-scoped workspace. This is a temporary browser identity, not a verified person.
 - **Storage:** `/var/data/instance` on a 1 GB persistent disk.
-- **Scaling:** one instance. Do not scale this service horizontally while SQLite and
-  the local persistent disk are the active storage backend.
+- **Scaling:** one instance and one Gunicorn worker. Do not scale this service horizontally or increase the worker count while SQLite and the local persistent disk are the active storage backend.
+- **Guest retention:** the Blueprint enables a bounded in-process worker in that one web worker. It waits five minutes after startup and runs a guest-retention/cleanup sweep every 24 hours using the same mounted disk and SQLite database.
 - **Auto deploy:** disabled in the Blueprint so deployment is a deliberate action.
 
 Render requires web services to bind to `0.0.0.0` and recommends the `PORT`
@@ -73,6 +73,24 @@ expire means the visitor cannot recover that anonymous workspace. Use
 
 The Render Blueprint now selects `DATAFORGE_ACCESS_MODE=public` and does not
 generate Basic-auth credentials.
+
+## Guest-retention maintenance worker
+
+The Blueprint sets `DATAFORGE_MAINTENANCE_WORKER_ENABLED=1`,
+`DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS=300`,
+`DATAFORGE_MAINTENANCE_INTERVAL_SECONDS=86400` and
+`DATAFORGE_MAINTENANCE_BATCH_LIMIT=100`. The worker starts inside the single
+Gunicorn web worker, waits five minutes after startup, then runs every 24 hours.
+Each pass examines up to 100 inactive guest workspaces and retries up to 1,000
+pending file-cleanup entries. It never needs a separate Render cron service or
+cross-service disk sharing.
+
+The worker is disabled by default for local development and other deployments.
+Application startup rejects enabling it outside production public mode, without
+required persistent storage, or while DEBUG is enabled. Preserve the one-worker
+Gunicorn topology while the timer is enabled. For other deployment topologies,
+keep it disabled and schedule `scripts/expire_guest_workspaces.py` on the same
+host and storage volume as the application.
 
 ## Operational limits
 
