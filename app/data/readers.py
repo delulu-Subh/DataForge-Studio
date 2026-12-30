@@ -575,6 +575,7 @@ def read_csv_sorted_page(
     reader_options: dict[str, Any],
     transform=None,
     temp_dir: str | Path | None = None,
+    max_spool_bytes: int = 512 * 1024 * 1024,
 ) -> tuple[pd.DataFrame, int]:
     """Return a stable, globally sorted CSV page using a disk-backed sort index.
 
@@ -593,6 +594,9 @@ def read_csv_sorted_page(
         raise DatasetReadError("Page offset must be a non-negative integer.")
     page_offset = int(offset)
     page_limit = _check_limit(limit, "page-size")
+    spool_limit = _check_limit(max_spool_bytes, "sorted-page-spool")
+    if spool_limit is None or spool_limit < 1:
+        raise DatasetReadError("The sorted-page spool limit must be a positive integer.")
 
     dtype = str((dtype_map or {}).get(sort_by, ""))
     boolean_dtypes = {"bool", "boolean"}
@@ -666,6 +670,14 @@ def read_csv_sorted_page(
                 connection.execute("PRAGMA synchronous=OFF")
                 connection.execute("PRAGMA temp_store=FILE")
                 connection.execute("PRAGMA cache_size=-8192")
+                page_size = int(connection.execute("PRAGMA page_size").fetchone()[0])
+                max_pages = spool_limit // page_size
+                current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
+                if max_pages < 1 or max_pages < current_pages:
+                    raise DatasetReadError(
+                        "The configured sorted-page spool limit is too small for the temporary SQLite database."
+                    )
+                connection.execute(f"PRAGMA max_page_count = {max_pages}")
                 connection.execute(
                     """
                     CREATE TABLE sort_index (
