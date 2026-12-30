@@ -90,6 +90,7 @@ SCRIPT_FILES = (
     "dataforge_maintenance_report.py",
     "check_sqlite_integrity.py",
     "benchmark_csv_parser.py",
+    "benchmark_explorer_sort.py",
     "benchmark_upload_api.py",
     "fuzz_dataset_readers.py",
 )
