@@ -144,6 +144,143 @@ def _preflight_csv(
     raise DatasetReadError(f"Could not decode delimited file during preflight: {last_error}")
 
 
+def _preflight_zip_container(
+    path: Path,
+    *,
+    max_archive_entries: int,
+    max_expanded_bytes: int,
+    max_compression_ratio: float,
+) -> None:
+    """Reject archive bombs and pathological ZIP containers without extracting."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > max_archive_entries:
+                raise DatasetReadError(
+                    f"Workbook archive exceeds the {max_archive_entries:,}-entry safety limit."
+                )
+            expanded_bytes = 0
+            for entry in entries:
+                name = entry.filename.replace("\\\\", "/")
+                parts = Path(name).parts
+                if name.startswith("/") or any(part == ".." for part in parts):
+                    raise DatasetReadError("Workbook archive contains an unsafe member path.")
+                if entry.flag_bits & 0x1:
+                    raise DatasetReadError("Encrypted workbook archive members are not supported.")
+                expanded_bytes += int(entry.file_size)
+                if expanded_bytes > max_expanded_bytes:
+                    raise DatasetReadError(
+                        f"Workbook expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
+                    )
+                if entry.file_size:
+                    ratio = entry.file_size / max(1, entry.compress_size)
+                    if ratio > max_compression_ratio:
+                        raise DatasetReadError(
+                            "Workbook archive contains an entry with an unsafe compression ratio."
+                        )
+    except zipfile.BadZipFile as exc:
+        raise DatasetReadError("The workbook is not a valid ZIP-based Excel file.") from exc
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect workbook archive: {exc}") from exc
+
+
+def _preflight_excel(
+    path: Path,
+    extension: str,
+    *,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_archive_entries: int,
+    max_expanded_bytes: int,
+    max_compression_ratio: float,
+) -> None:
+    """Inspect worksheet dimensions before Pandas reads cell values."""
+    if extension in {"xlsx", "xlsm"}:
+        _preflight_zip_container(
+            path,
+            max_archive_entries=max_archive_entries,
+            max_expanded_bytes=max_expanded_bytes,
+            max_compression_ratio=max_compression_ratio,
+        )
+        try:
+            from openpyxl import load_workbook
+            workbook = load_workbook(
+                path,
+                read_only=True,
+                data_only=True,
+                keep_links=False,
+            )
+            try:
+                if not workbook.worksheets:
+                    raise DatasetReadError("The workbook contains no worksheets.")
+                sheet = workbook.worksheets[0]
+                rows = int(sheet.max_row or 0)
+                columns = int(sheet.max_column or 0)
+                if rows < 1 or columns < 1:
+                    raise DatasetReadError("The workbook's first worksheet is empty.")
+                if max_rows is not None and rows - 1 > max_rows:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                    )
+                if max_columns is not None and columns > max_columns:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                    )
+                data_rows = max(0, rows - 1)
+                cells = data_rows * columns
+                if max_total_cells is not None and cells > max_total_cells:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                    )
+            finally:
+                workbook.close()
+        except DatasetReadError:
+            raise
+        except Exception as exc:
+            raise DatasetReadError(f"Unable to preflight Excel workbook: {exc}") from exc
+        return
+
+    if extension == "xls":
+        try:
+            import xlrd
+            workbook = xlrd.open_workbook(
+                filename=str(path),
+                on_demand=True,
+                ragged_rows=False,
+            )
+            try:
+                if workbook.nsheets < 1:
+                    raise DatasetReadError("The workbook contains no worksheets.")
+                sheet = workbook.sheet_by_index(0)
+                rows = int(sheet.nrows)
+                columns = int(sheet.ncols)
+                data_rows = max(0, rows - 1)
+                if max_rows is not None and data_rows > max_rows:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                    )
+                if max_columns is not None and columns > max_columns:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                    )
+                if (
+                    max_total_cells is not None
+                    and data_rows * columns > max_total_cells
+                ):
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                    )
+            finally:
+                workbook.release_resources()
+        except DatasetReadError:
+            raise
+        except ImportError as exc:
+            raise DatasetReadError("The optional xlrd package is required to inspect XLS files.") from exc
+        except Exception as exc:
+            raise DatasetReadError(f"Unable to preflight XLS workbook: {exc}") from exc
+
+
 def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None) -> pd.DataFrame:
     encodings = ["utf-8-sig", "utf-8", "cp1252", "latin-1"]
     last_error: Exception | None = None
