@@ -563,7 +563,12 @@ def _read_parquet(
         max_columns=max_columns, max_total_cells=max_total_cells,
     )
 
-def _read_ipc(path: Path, max_rows: int | None) -> pd.DataFrame:
+def _read_ipc(
+    path: Path,
+    max_rows: int | None,
+    max_columns: int | None = None,
+    max_total_cells: int | None = None,
+) -> pd.DataFrame:
     try:
         import pyarrow as pa
         import pyarrow.dataset as ds
@@ -573,39 +578,59 @@ def _read_ipc(path: Path, max_rows: int | None) -> pd.DataFrame:
             "Arrow/Feather reading requires the optional pyarrow package."
         ) from exc
 
-    if max_rows is not None:
-        # Arrow IPC file record batches are stored with writer-defined sizes.
-        # Dataset scanning re-chunks them to the configured bound rather than
-        # materialising one potentially enormous record batch with get_batch().
-        try:
-            dataset = ds.dataset(str(path), format="ipc")
-            scanner = dataset.scanner(batch_size=min(65_536, max_rows + 1))
-            return _bounded_arrow_table_to_frame(
-                pa, dataset.schema, scanner.to_batches(), max_rows
+    batch_size = min(65_536, max_rows + 1) if max_rows is not None else 65_536
+    try:
+        # The dataset scanner re-chunks IPC record batches before conversion.
+        dataset = ds.dataset(str(path), format="ipc")
+        schema_columns = int(dataset.schema.num_fields)
+        if max_columns is not None and schema_columns > max_columns:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {max_columns:,} columns."
             )
-        except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError):
-            # Arrow streaming IPC files are not random-access datasets. Fall
-            # through to the stream reader, which reads one writer-defined
-            # record batch at a time and never builds a complete Arrow table.
-            pass
+        scanner = dataset.scanner(batch_size=batch_size)
+        return _bounded_arrow_table_to_frame(
+            pa, dataset.schema, scanner.to_batches(), max_rows,
+            max_columns=max_columns, max_total_cells=max_total_cells,
+        )
+    except DatasetReadError:
+        raise
+    except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError):
+        # IPC streams are not always exposed as datasets. Fall back to the
+        # format-specific reader while retaining dimension checks.
+        pass
 
     with path.open("rb") as source:
         try:
             reader = ipc.open_file(source)
-            if max_rows is None:
-                return reader.read_all().to_pandas()
-            # Defensive fallback for IPC implementations without dataset
-            # scanner support. Avoid pandas conversion until rows are capped.
-            batches = (reader.get_batch(index) for index in range(reader.num_record_batches))
-            return _bounded_arrow_table_to_frame(pa, reader.schema, batches, max_rows)
+            schema_columns = int(reader.schema.num_fields)
+            if max_columns is not None and schema_columns > max_columns:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                )
+            batches = (
+                reader.get_batch(index)
+                for index in range(reader.num_record_batches)
+            )
+            return _bounded_arrow_table_to_frame(
+                pa, reader.schema, batches, max_rows,
+                max_columns=max_columns, max_total_cells=max_total_cells,
+            )
+        except DatasetReadError:
+            raise
         except (pa.ArrowInvalid, pa.ArrowTypeError, ValueError):
             source.seek(0)
             try:
                 reader = ipc.open_stream(source)
             except (pa.ArrowInvalid, pa.ArrowTypeError, ValueError) as exc:
-                raise DatasetReadError("The Arrow file is not a valid IPC file or stream.") from exc
-            if max_rows is None:
-                return reader.read_all().to_pandas()
+                raise DatasetReadError(
+                    "The Arrow file is not a valid IPC file or stream."
+                ) from exc
+
+            schema_columns = int(reader.schema.num_fields)
+            if max_columns is not None and schema_columns > max_columns:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                )
 
             def stream_batches():
                 while True:
@@ -614,13 +639,15 @@ def _read_ipc(path: Path, max_rows: int | None) -> pd.DataFrame:
                     except StopIteration:
                         return
 
-            return _bounded_arrow_table_to_frame(pa, reader.schema, stream_batches(), max_rows)
+            return _bounded_arrow_table_to_frame(
+                pa, reader.schema, stream_batches(), max_rows,
+                max_columns=max_columns, max_total_cells=max_total_cells,
+            )
 
-
-def _read_feather(path: Path, max_rows: int | None) -> pd.DataFrame:
+def _read_feather(\n    path: Path, max_rows: int | None, max_columns: int | None = None,\n    max_total_cells: int | None = None,\n) -> pd.DataFrame:
     # Feather V2 is Arrow IPC file format and supports bounded batch reads.
     try:
-        return _read_ipc(path, max_rows)
+        return _read_ipc(path, max_rows, max_columns, max_total_cells)
     except DatasetReadError as ipc_error:
         if "requires the optional pyarrow package" in str(ipc_error):
             raise
