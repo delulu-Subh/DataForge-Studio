@@ -603,7 +603,7 @@ def read_csv_sorted_page(
         "Float32", "Float64",
     }
     if dtype in boolean_dtypes:
-        sort_kind = "integer"
+        sort_kind = "boolean"
         sort_column = "sort_integer"
     elif dtype in integer_dtypes:
         sort_kind = "integer"
@@ -672,7 +672,13 @@ def read_csv_sorted_page(
                         integer_value = None
                         real_value = None
                         if not is_null:
-                            if sort_kind == "integer":
+                            if sort_kind == "boolean":
+                                if not isinstance(value, bool) and type(value).__name__ != "bool_":
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared boolean dtype."
+                                    )
+                                integer_value = int(value)
+                            elif sort_kind == "integer":
                                 if not isinstance(value, numbers.Integral):
                                     raise DatasetSortUnsupported(
                                         "The sort column contains values incompatible with its declared integer dtype."
@@ -759,7 +765,7 @@ def read_csv_sorted_page(
             return pd.concat(page_parts, ignore_index=True), total_rows
     except (DatasetReadError, DatasetSortUnsupported):
         raise
-    except (OSError, sqlite3.Error, OverflowError, ValueError) as exc:
+    except (OSError, sqlite3.Error, OverflowError) as exc:
         raise DatasetReadError(f"Unable to build a bounded sorted CSV page: {exc}") from exc
 
 
