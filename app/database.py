@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS public_api_throttles (
  request_count INTEGER NOT NULL DEFAULT 0,
  window_started_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pending_file_cleanup (
+ id TEXT PRIMARY KEY,
+ path_key TEXT NOT NULL CHECK(path_key IN ('uploads','reports','runs')),
+ relative_path TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pending_file_cleanup_created
+ ON pending_file_cleanup(created_at,id);
 CREATE TABLE IF NOT EXISTS datasets (
  id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
  filename TEXT NOT NULL, stored_name TEXT NOT NULL,
