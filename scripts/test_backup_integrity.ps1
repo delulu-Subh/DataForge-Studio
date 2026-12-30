@@ -96,7 +96,32 @@ try {
         throw "An archive containing a traversal entry was accepted."
     }
 
-    Write-Host "Backup integrity validation passed: ZIP verification, SHA-256 generation, checksum mismatch and archive traversal rejection." -ForegroundColor Green
+    # Verify actual decompressed-byte and compression-ratio limits.
+    $ratioStage = Join-Path $temporaryRoot "ratio-source"
+    New-Item -ItemType Directory -Force -Path (Join-Path $ratioStage "instance") | Out-Null
+    $ratioManifest = [ordered]@{
+        application = "DataForge Studio"
+        format_version = 2
+        includes = @("instance")
+    }
+    $ratioManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $ratioStage "backup-manifest.json") -Encoding UTF8
+    $zeroPayload = New-Object byte[] (8 * 1024 * 1024)
+    [IO.File]::WriteAllBytes((Join-Path $ratioStage "instance\large-zero-file.bin"), $zeroPayload)
+    $ratioArchive = Join-Path $temporaryRoot "high-ratio.zip"
+    Compress-Archive -Path (Join-Path $ratioStage "*") -DestinationPath $ratioArchive -CompressionLevel Optimal
+    $rejected = $false
+    try {
+        $null = Assert-DataForgeBackupArchive -ArchivePath $ratioArchive -MaximumCompressionRatio 10
+    }
+    catch {
+        $rejected = $_.Exception.Message -match "compression ratio"
+        if (-not $rejected) { throw }
+    }
+    if (-not $rejected) {
+        throw "An archive with an excessive decompression ratio was accepted."
+    }
+
+    Write-Host "Backup integrity validation passed: ZIP verification, SHA-256, checksum mismatch, archive traversal and decompression-ratio rejection." -ForegroundColor Green
 }
 finally {
     if (Test-Path -LiteralPath $temporaryRoot) {
