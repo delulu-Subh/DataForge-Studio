@@ -49,7 +49,7 @@ def test_csv_chunks_and_single_header_match_full_export(tmp_path):
         "max_field_chars": 100,
         "max_record_bytes": 1_000,
     }
-    chunks = iter_csv_chunks(path, "csv", chunk_size=7, **kwargs)
+    chunks = iter_csv_chunks(path, "csv", chunk_size=7, dtype_map={"id": "int64", "value": "object", "formula": "object"}, **kwargs)
     streamed_parts = []
     first = True
     for chunk in chunks:
