@@ -872,7 +872,7 @@ def iter_csv_sorted_export(
         )
 
     def generate():
-        from .exports import iter_frame_csv, serialize_csv_row
+        from ..exports import iter_frame_csv, serialize_csv_row
 
         original_signature = source_signature()
         directory = Path(temp_dir) if temp_dir is not None else None
