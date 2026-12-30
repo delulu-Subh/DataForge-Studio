@@ -129,7 +129,12 @@ finally {
             throw "SQLite files were found but no Python interpreter is available for PRAGMA quick_check."
         }
 
-        $integrityCode = 'import sqlite3,sys; from pathlib import Path; exec("for p in sys.argv[1:]:\\n c=sqlite3.connect(Path(p).resolve().as_uri()+\"?mode=ro\",uri=True)\\n try:\\n  r=c.execute(\"PRAGMA quick_check\").fetchall()\\n  print(\"OK\" if r==[(\"ok\",)] else \"FAIL\",p,r)\\n  if r!=[(\"ok\",)]: sys.exit(1)\\n finally:\\n  c.close()")'        $databaseArguments = @($sqliteFiles | ForEach-Object { $_.FullName })
+        $integrityScript = Join-Path $ProjectRoot "scripts\check_sqlite_integrity.py"
+        if (-not (Test-Path -LiteralPath $integrityScript -PathType Leaf)) {
+            throw "SQLite integrity checker is missing: $integrityScript"
+        }
+        $databaseArguments = @($sqliteFiles | ForEach-Object { $_.FullName })
+        & $pythonPath $integrityScript @databaseArguments
         & $pythonPath -c $integrityCode @databaseArguments
         if ($LASTEXITCODE -ne 0) {
             throw "A staged SQLite database failed PRAGMA quick_check. No backup archive was published."
