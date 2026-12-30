@@ -360,6 +360,7 @@ def iter_csv_chunks(
     max_field_chars: int,
     max_record_bytes: int,
     chunk_size: int = 2_000,
+    dtype_map: dict[str, str] | None = None,
 ):
     """Return a lazy chunk iterator after synchronous CSV preflight validation."""
     path = Path(path)
@@ -402,6 +403,7 @@ def iter_csv_chunks(
             names=normalized_header,
             chunksize=page_size,
             low_memory=False,
+            dtype=dtype_map,
         )
         try:
             for chunk in reader:
@@ -427,6 +429,7 @@ def read_csv_page(
     max_file_bytes: int,
     max_field_chars: int,
     max_record_bytes: int,
+    dtype_map: dict[str, str] | None = None,
 ) -> tuple[pd.DataFrame, int]:
     """Return one CSV-family page using bounded Pandas chunks after full preflight."""
     path = Path(path)
@@ -475,6 +478,7 @@ def read_csv_page(
         names=normalized_header,
         chunksize=batch_size,
         low_memory=False,
+        dtype=dtype_map,
     )
     try:
         for batch in reader:
