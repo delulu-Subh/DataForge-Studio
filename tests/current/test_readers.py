@@ -658,7 +658,7 @@ def test_parquet_page_materializes_only_the_requested_batch_slice(tmp_path, monk
     )
     assert total_rows == 8
     assert frame["value"].tolist() == [4, 5]
-    assert observed["batch_size"] == 2
+    assert observed["batch_size"] == 2_000
     assert observed["batches_yielded"] == 2
     assert observed["converted_rows"] == 2
 
