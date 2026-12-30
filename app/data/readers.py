@@ -617,6 +617,23 @@ def read_csv_sorted_page(
         )
 
     source = Path(path)
+
+    def source_signature() -> tuple[int, int, int, int, int]:
+        try:
+            metadata = source.stat()
+        except OSError as exc:
+            raise DatasetReadError(
+                "CSV source became unavailable during sorted-page retrieval."
+            ) from exc
+        return (
+            int(metadata.st_dev),
+            int(metadata.st_ino),
+            int(metadata.st_size),
+            int(metadata.st_mtime_ns),
+            int(metadata.st_ctime_ns),
+        )
+
+    original_source_signature = source_signature()
     selected_sequences: list[int] = []
     schema_columns: list[str] = []
     total_rows = 0
@@ -704,6 +721,11 @@ def read_csv_sorted_page(
                         VALUES (?, ?, ?, ?)
                         """,
                         batch,
+                    )
+
+                if original_source_signature != source_signature():
+                    raise DatasetReadError(
+                        "Dataset contents changed while the sorted page was being prepared."
                     )
 
                 direction = "ASC" if ascending else "DESC"

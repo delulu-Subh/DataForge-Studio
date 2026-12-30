@@ -80,3 +80,33 @@ def test_disk_backed_sort_declines_object_columns_to_preserve_inference(tmp_path
             dtype_map={"label": "object"},
             reader_options=reader_options(), temp_dir=tmp_path,
         )
+
+
+def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_path):
+    from app.data.readers import DatasetReadError
+
+    path = tmp_path / "mutated-source.csv"
+    path.write_text("customer,amount\nA,2\nB,1\nC,3\n", encoding="utf-8")
+    calls = 0
+
+    def mutate_after_index_pass(frame):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            # Keep the row count and file length unchanged while altering a sort key.
+            path.write_text("customer,amount\nA,9\nB,1\nC,3\n", encoding="utf-8")
+        return frame
+
+    with pytest.raises(DatasetReadError, match="changed while the sorted page was being prepared"):
+        read_csv_sorted_page(
+            path,
+            "csv",
+            sort_by="amount",
+            ascending=True,
+            offset=0,
+            limit=2,
+            dtype_map={"customer": "object", "amount": "int64"},
+            reader_options=reader_options(),
+            transform=mutate_after_index_pass,
+            temp_dir=tmp_path,
+        )
