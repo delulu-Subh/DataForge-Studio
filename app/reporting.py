@@ -137,7 +137,7 @@ def build_report(dataset, run, result, narrative_service=None):
                     "Pearson p-values use SciPy's exact beta-null calculation under its "
                     "independent-normality assumptions for pairs with at least three observations. "
                     "Spearman p-values use SciPy's default large-sample approximation and are "
-                    "suppressed below 501 pairwise-complete observations. This distinction is "
+                    "suppressed for pairs with fewer than 501 pairwise-complete observations. This distinction is "
                     "recorded per pair; a withheld Spearman p-value does not invalidate an "
                     "available Pearson result."
                 ),
