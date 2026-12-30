@@ -180,7 +180,7 @@ The default workspace is local:
 
 The original upload is retained separately from analysis outputs. Do not place secrets, personal credentials or private production data in the source release.
 
-**Render Free hosting is non-durable.** Its filesystem is ephemeral, so SQLite workspaces, uploaded files, analyses and reports may be erased after idle spin-down, restart or redeploy. The hosted Free demo displays a warning; use only non-sensitive sample data and download exports immediately. Do not treat it as production storage.
+**Render Free hosting is non-durable.** Its filesystem is ephemeral, so SQLite workspaces, uploaded files, analyses and reports may be erased after idle spin-down, restart or redeploy. Use only non-sensitive sample data, download exports when finished, and do not treat the hosted demo as production storage.
 
 ## Configuration
 
@@ -201,7 +201,6 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_ACCESS_MODE` (`local`, `basic`, `accounts` or `public`)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
-- `DATAFORGE_VOLATILE_STORAGE_WARNING` to display an explicit warning for ephemeral hosted demo storage
 - `DATAFORGE_MAINTENANCE_WORKER_ENABLED`, `DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS`, `DATAFORGE_MAINTENANCE_INTERVAL_SECONDS` and `DATAFORGE_MAINTENANCE_BATCH_LIMIT` for the optional in-process guest-retention timer (production/public/persistent-storage only; keep disabled for local installs)
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`

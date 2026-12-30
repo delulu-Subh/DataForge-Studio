@@ -365,7 +365,7 @@ The GitHub Windows backup/restore and mocked encrypted-remote transfer checks va
 
 ## Render Free deployment profile — 2026-12-30
 
-The Render Blueprint in render.yaml is now a Free demo profile. It uses the free compute plan and intentionally omits persistent disks, Postgres, Key Value, background workers and cron jobs. It sets DATAFORGE_VOLATILE_STORAGE_WARNING=1 so every application page clearly warns that SQLite workspaces, uploads, analyses and reports may be lost on idle spin-down, restart or redeploy.
+The Render Blueprint in render.yaml is a Free demo profile. It uses the free compute plan and intentionally omits persistent disks, Postgres, Key Value, background workers and cron jobs. The application UI does not display a temporary-storage banner; the Free filesystem remains ephemeral, so SQLite workspaces, uploads, analyses and reports may be lost on idle spin-down, restart or redeploy.
 
 The Free profile lowers upload, parser, spool, per-guest and service-wide resource ceilings for a 512 MB instance and keeps the application/job worker topology single-process. The persistent-storage guest-retention timer is disabled. These settings reduce resource pressure but do not make the filesystem durable or make the deployment appropriate for production data.
 

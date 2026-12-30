@@ -9,8 +9,6 @@ def test_render_free_profile_omits_persistent_and_paid_services():
     assert "disk:" not in blueprint
     assert "DATAFORGE_PERSISTENT_STORAGE_ROOT" not in blueprint
     assert "DATAFORGE_REQUIRE_PERSISTENT_STORAGE" not in blueprint
-    assert "DATAFORGE_VOLATILE_STORAGE_WARNING" in blueprint
-    assert '        value: "1"' in blueprint
     assert "type: postgres" not in blueprint
     assert "type: keyvalue" not in blueprint
     assert "DATAFORGE_MAINTENANCE_WORKER_ENABLED" in blueprint
@@ -33,17 +31,13 @@ def test_application_uses_config(isolated_app_factory):
     assert "dataforge_guest_retention_worker" not in app.extensions
 
 
-def test_volatile_storage_warning_is_rendered_only_when_enabled(isolated_app_factory):
-    enabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": True})
-    enabled_response = enabled.test_client().get("/")
-    assert enabled_response.status_code == 200
-    assert b"Temporary demo hosting" in enabled_response.data
-    assert b"Do not upload confidential or irreplaceable data." in enabled_response.data
-
-    disabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": False})
-    disabled_response = disabled.test_client().get("/")
-    assert disabled_response.status_code == 200
-    assert b"Temporary demo hosting" not in disabled_response.data
+def test_temporary_storage_warning_is_not_rendered_in_public_ui(isolated_app_factory):
+    # Legacy config overrides must not re-enable a banner intentionally removed from the UI.
+    app = isolated_app_factory({"VOLATILE_STORAGE_WARNING": True})
+    response = app.test_client().get("/")
+    assert response.status_code == 200
+    assert b"Temporary demo hosting" not in response.data
+    assert b"deployment-storage-warning" not in response.data
 
 
 def test_health_endpoint_returns_success(isolated_app_factory):

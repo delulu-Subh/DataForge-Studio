@@ -14,7 +14,7 @@ Render's current [Free instance documentation](https://render.com/docs/free) sta
 - Free web services cannot attach persistent disks, run one-off jobs, or use background workers.
 - Each workspace receives 750 Free instance hours per calendar month. A Free service is suspended if those hours are exhausted.
 
-This means **uploaded datasets, anonymous workspace records, SQLite metadata, analysis runs, reports, and generated files can disappear without a user deleting them**. DataForge displays a warning on every application page when DATAFORGE_VOLATILE_STORAGE_WARNING=1. Download exports immediately and keep a separate local copy. The warning does not make data recoverable.
+This means **uploaded datasets, anonymous workspace records, SQLite metadata, analysis runs, reports, and generated files can disappear without a user deleting them**. The application does not provide durable hosted storage on this Free profile. Use only non-sensitive evaluation data and keep local copies of any exports you need.
 
 The Free service is intended for evaluation and portfolio demonstration, not a dependable hosted workspace.
 
@@ -49,10 +49,10 @@ The configured limits are intentionally lower than the general application defau
 1. In Render, choose **New → Blueprint** and select the GitHub repository.
 2. Select the branch containing the reviewed render.yaml.
 3. Confirm the planned service is the Free dataforge-studio web service and that no disk, Postgres, Key Value, worker, or cron resource is being created.
-4. Confirm that DATAFORGE_VOLATILE_STORAGE_WARNING=1 is present and DATAFORGE_REQUIRE_PERSISTENT_STORAGE is not enabled.
+4. Confirm DATAFORGE_REQUIRE_PERSISTENT_STORAGE is not enabled and no persistent disk or managed database is included.
 5. Apply the Blueprint only when you are ready for the service to deploy.
 6. Open the generated HTTPS URL and verify /ready returns 200.
-7. Confirm the temporary-storage warning is visible on the landing page and workspace pages.
+7. Confirm the landing page and workspace pages render normally.
 8. Use only non-sensitive sample data. Test upload -> profile -> analysis -> report -> export, then download the outputs to a local device.
 
 A green /ready response means the current process can write to its temporary directories and SQLite database. It does **not** mean the data will survive a restart or idle shutdown.

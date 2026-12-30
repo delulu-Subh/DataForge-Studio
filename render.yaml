@@ -25,10 +25,6 @@ services:
       - key: DATAFORGE_ACCESS_MODE
         value: public
 
-      # All workspace files and SQLite state are on Render's ephemeral filesystem.
-      - key: DATAFORGE_VOLATILE_STORAGE_WARNING
-        value: "1"
-
       # Unauthenticated GET /ready is exclusively for Render probes.
       - key: DATAFORGE_HEALTHCHECK_AUTH_EXEMPT
         value: "1"
