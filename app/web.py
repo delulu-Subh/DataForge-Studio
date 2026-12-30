@@ -774,7 +774,7 @@ def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filte
         finally:
             temporary.cleanup()
 
-    return Response(
+    response = Response(
         stream_spooled_csv(),
         mimetype="text/csv",
         headers={
@@ -783,6 +783,10 @@ def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filte
             )
         },
     )
+    # Also clean up when a client disconnects before consuming the first byte;
+    # an unstarted generator does not execute its own finally block on close.
+    response.call_on_close(temporary.cleanup)
+    return response
 
 
 def _read_dataset_excel_sorted_page(
