@@ -954,3 +954,56 @@ def test_xlsx_data_explorer_search_and_filters_use_bounded_reader(
     assert result["total_rows"] == 2
     assert result["offset"] == 1
     assert result["limit"] == 1
+
+@pytest.mark.parametrize(
+    "extension,filename",
+    [("json", "sorted-regions.json"), ("jsonl", "sorted-regions.jsonl")],
+)
+def test_json_and_jsonl_sorted_records_use_disk_backed_pages(
+    web_app, monkeypatch, extension, filename
+):
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    rows = [
+        {"region": "East", "amount": 5},
+        {"region": "North", "amount": 20},
+        {"region": "East", "amount": 30},
+        {"region": "South", "amount": 10},
+    ]
+    if extension == "json":
+        payload = json.dumps(rows).encode("utf-8")
+    else:
+        payload = "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+    uploaded = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (io.BytesIO(payload), filename)},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("JSON/JSONL global sorting must use disk-backed bounded readers.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({
+        "filters": filters,
+        "sort_by": "amount",
+        "sort_dir": "asc",
+        "offset": 1,
+        "limit": 1,
+    })
+    response = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?{query}"
+    )
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["rows"] == [{"region": "East", "amount": 30}]
+    assert result["total_rows"] == 2
+    assert result["offset"] == 1
+    assert result["limit"] == 1
