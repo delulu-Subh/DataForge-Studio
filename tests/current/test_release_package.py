@@ -18,6 +18,8 @@ def test_release_allowlist_keeps_active_code_and_excludes_runtime_and_legacy():
     assert "docs/ANONYMOUS_WORKSPACE_RETENTION.md" in relative
     assert "docs/DATASET_PARSER_LIMITS.md" in relative
     assert "docs/BACKUP_RESTORE.md" in relative
+    assert "docs/MAINTENANCE_MONITORING.md" in relative
+    assert "scripts/dataforge_maintenance_report.py" in relative
     assert "ops/backup_integrity.ps1" in relative
     assert "scripts/test_backup_integrity.ps1" in relative
     assert "scripts/test_backup_restore_workflow.ps1" in relative
@@ -69,6 +71,8 @@ def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths
         "DATAFORGE/docs/DATASET_PARSER_LIMITS.md",
         "DATAFORGE/docs/ANONYMOUS_WORKSPACE_RETENTION.md",
         "DATAFORGE/docs/BACKUP_RESTORE.md",
+        "DATAFORGE/docs/MAINTENANCE_MONITORING.md",
+        "DATAFORGE/scripts/dataforge_maintenance_report.py",
     ]
     validate_archive_names(valid)
 
