@@ -167,17 +167,45 @@ def _preflight_zip_container(
                     raise DatasetReadError("Workbook archive contains an unsafe member path.")
                 if entry.flag_bits & 0x1:
                     raise DatasetReadError("Encrypted workbook archive members are not supported.")
-                expanded_bytes += int(entry.file_size)
-                if expanded_bytes > max_expanded_bytes:
+                if int(entry.file_size) > max_expanded_bytes:
                     raise DatasetReadError(
                         f"Workbook expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
                     )
-                if entry.file_size:
-                    ratio = entry.file_size / max(1, entry.compress_size)
-                    if ratio > max_compression_ratio:
-                        raise DatasetReadError(
-                            "Workbook archive contains an entry with an unsafe compression ratio."
-                        )
+
+                # Do not rely exclusively on central-directory sizes: count bytes
+                # actually emitted by decompression before openpyxl sees the file.
+                member_bytes = 0
+                try:
+                    with archive.open(entry, "r") as member:
+                        while True:
+                            chunk = member.read(65_536)
+                            if not chunk:
+                                break
+                            member_bytes += len(chunk)
+                            expanded_bytes += len(chunk)
+                            if expanded_bytes > max_expanded_bytes:
+                                raise DatasetReadError(
+                                    f"Workbook expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
+                                )
+                            if (
+                                member_bytes
+                                and member_bytes / max(1, int(entry.compress_size))
+                                > max_compression_ratio
+                            ):
+                                raise DatasetReadError(
+                                    "Workbook archive contains an entry with an unsafe compression ratio."
+                                )
+                except DatasetReadError:
+                    raise
+                except Exception as exc:
+                    raise DatasetReadError(
+                        f"Workbook archive member could not be safely decompressed: {name}"
+                    ) from exc
+
+                if member_bytes != int(entry.file_size):
+                    raise DatasetReadError(
+                        f"Workbook archive member size does not match its directory record: {name}"
+                    )
     except zipfile.BadZipFile as exc:
         raise DatasetReadError("The workbook is not a valid ZIP-based Excel file.") from exc
     except OSError as exc:
