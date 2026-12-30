@@ -3,6 +3,7 @@ import pandas as pd
 import uuid
 import re
 import shutil
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import hashlib
@@ -20,6 +21,7 @@ from .data.readers import (
     read_ipc_page,
     read_jsonl_page,
     read_json_page,
+    iter_json_frames,
     read_excel_page,
     iter_csv_sorted_export,
     iter_csv_chunks,
@@ -228,6 +230,122 @@ def _read_dataset_json_page(dataset, *, offset, limit, transform=None):
         datetime_dtypes=datetime_dtypes,
         transform=transform,
     )
+
+def _read_dataset_json_sorted_page(
+    dataset,
+    *,
+    extension,
+    sort_by,
+    ascending,
+    offset,
+    limit,
+    transform=None,
+):
+    """Sort JSON/JSONL pages through a bounded temporary CSV and SQLite index.
+
+    The normalized intermediate is disk-backed and capped independently of the
+    original JSON upload. The existing CSV sort index provides stable global
+    ordering without retaining the complete JSON DataFrame in process memory.
+    """
+    columns, dtype_map, datetime_dtypes = _dataset_json_dtypes(dataset)
+    temp_root = Path(current_app.config.get("TEMP_FOLDER", current_app.instance_path))
+    temp_root.mkdir(parents=True, exist_ok=True)
+    max_spool_bytes = current_app.config.get(
+        "MAX_SORTED_EXPORT_SPOOL_BYTES", 512 * 1024 * 1024
+    )
+    try:
+        max_spool_bytes = int(max_spool_bytes)
+    except (TypeError, ValueError) as exc:
+        raise DatasetReadError("The sorted JSON intermediate limit must be an integer.") from exc
+    if max_spool_bytes < 1:
+        raise DatasetReadError("The sorted JSON intermediate limit must be positive.")
+
+    with tempfile.TemporaryDirectory(
+        prefix="dataforge-json-sort-",
+        dir=str(temp_root),
+    ) as workspace:
+        intermediate = Path(workspace) / "normalized.csv"
+        wrote_header = False
+        source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
+        with intermediate.open("w", encoding="utf-8", newline="") as output:
+            for chunk in iter_json_frames(
+                source,
+                extension,
+                max_rows=current_app.config["MAX_ROWS"],
+                max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                max_file_bytes=current_app.config.get(
+                    "MAX_CONTENT_LENGTH", 250 * 1024 * 1024
+                ),
+                max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                columns=columns,
+                dtype_map=dtype_map,
+                datetime_dtypes=datetime_dtypes,
+            ):
+                if any(
+                    isinstance(value, (dict, list, tuple, set))
+                    for row in chunk.itertuples(index=False, name=None)
+                    for value in row
+                ):
+                    raise DatasetSortUnsupported(
+                        "Nested JSON values cannot be round-tripped through the scalar sort index."
+                    )
+                chunk.to_csv(output, index=False, header=not wrote_header)
+                wrote_header = True
+                output.flush()
+                try:
+                    current_size = intermediate.stat().st_size
+                except OSError as exc:
+                    raise DatasetReadError(
+                        f"Unable to inspect the temporary JSON sort file: {exc}"
+                    ) from exc
+                if current_size > max_spool_bytes:
+                    raise DatasetReadError(
+                        "The normalized JSON sort file exceeded the configured "
+                        f"{max_spool_bytes:,}-byte temporary limit."
+                    )
+
+        if not wrote_header:
+            raise DatasetReadError("The JSON dataset does not contain any data records.")
+
+        page_frame, total_rows = read_csv_sorted_page(
+            intermediate,
+            "csv",
+            sort_by=sort_by,
+            ascending=ascending,
+            offset=offset,
+            limit=limit,
+            dtype_map=dtype_map,
+            reader_options={
+                "max_rows": current_app.config["MAX_ROWS"],
+                "max_columns": current_app.config.get("MAX_COLUMNS", 500),
+                "max_total_cells": current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                "max_file_bytes": max_spool_bytes,
+                "max_field_chars": current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                "max_record_bytes": current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+            },
+            transform=transform,
+            temp_dir=temp_root,
+        )
+
+        for column, dtype in datetime_dtypes.items():
+            if column not in page_frame.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(page_frame[column], errors="coerce", utc=True)
+                    page_frame[column] = values.dt.tz_convert(timezone)
+                else:
+                    page_frame[column] = pd.to_datetime(
+                        page_frame[column], errors="coerce"
+                    )
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for JSON column '{column}'."
+                ) from exc
+        return page_frame, total_rows
+
 
 def _read_dataset_jsonl_page(dataset, *, offset, limit, transform=None):
     columns, dtype_map, datetime_dtypes = _dataset_jsonl_dtypes(dataset)
