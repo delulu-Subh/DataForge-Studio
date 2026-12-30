@@ -18,6 +18,7 @@ from .data.readers import (
     read_csv_sorted_page,
     read_parquet_page,
     read_ipc_page,
+    read_jsonl_page,
     iter_csv_sorted_export,
     iter_csv_chunks,
     DatasetReadError,
@@ -89,6 +90,55 @@ def _read_dataset_parquet_page(dataset, *, offset, limit):
         max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
     )
 
+
+
+def _dataset_jsonl_dtypes(dataset):
+    """Return upload-time JSONL dtypes, keeping date conversion explicit."""
+    allowed = {
+        "object", "bool", "boolean", "string",
+        "int8", "int16", "int32", "int64",
+        "uint8", "uint16", "uint32", "uint64",
+        "float16", "float32", "float64",
+        "Int8", "Int16", "Int32", "Int64",
+        "UInt8", "UInt16", "UInt32", "UInt64",
+        "Float32", "Float64",
+    }
+    columns = dataset.get("profile", {}).get("columns", [])
+    dtype_map = {
+        str(column["name"]): str(column["dtype"])
+        for column in columns
+        if column.get("name") is not None
+        and str(column.get("dtype")) in allowed
+    }
+    datetime_dtypes = {
+        str(column["name"]): str(column["dtype"])
+        for column in columns
+        if column.get("name") is not None
+        and str(column.get("dtype", "")).startswith("datetime64[ns")
+    }
+    column_names = [
+        str(column["name"])
+        for column in columns
+        if column.get("name") is not None
+    ]
+    return column_names, (dtype_map or None), datetime_dtypes
+
+
+def _read_dataset_jsonl_page(dataset, *, offset, limit):
+    columns, dtype_map, datetime_dtypes = _dataset_jsonl_dtypes(dataset)
+    return read_jsonl_page(
+        Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+        offset=offset,
+        limit=limit,
+        max_rows=current_app.config["MAX_ROWS"],
+        max_columns=current_app.config.get("MAX_COLUMNS", 500),
+        max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+        max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+        max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+        columns=columns,
+        dtype_map=dtype_map,
+        datetime_dtypes=datetime_dtypes,
+    )
 
 def _read_dataset_ipc_page(dataset, *, offset, limit):
     return read_ipc_page(
@@ -674,6 +724,15 @@ def dataset_preview(dataset_id):
                 max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
                 dtype_map=_dataset_csv_dtype_map(dataset),
             )
+        elif dataset["extension"].lower() in {"jsonl", "ndjson"}:
+            try:
+                frame, preview_total_rows = _read_dataset_jsonl_page(
+                    dataset, offset=offset, limit=limit
+                )
+            except DatasetPageUnsupported:
+                full_frame = _read_dataset_full_frame(dataset)
+                frame = full_frame.iloc[offset:offset + limit]
+                preview_total_rows = len(full_frame)
         elif dataset["extension"].lower() == "parquet":
             frame, preview_total_rows = _read_dataset_parquet_page(
                 dataset, offset=offset, limit=limit

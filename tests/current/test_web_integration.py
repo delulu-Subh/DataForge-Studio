@@ -669,3 +669,46 @@ def test_ipc_preview_and_unfiltered_records_use_bounded_page_reader(
     assert records_payload["rows"] == preview_payload["rows"]
     assert records_payload["total_rows"] == preview_payload["total_rows"]
     assert len(observed) == 2
+
+
+
+def test_jsonl_preview_and_unfiltered_records_use_bounded_page_reader(
+    web_app, monkeypatch
+):
+    import pandas as pd
+
+    client = web_app.test_client()
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={
+            "file": (
+                io.BytesIO(
+                    b'{"label":"10","amount":10}\n'
+                    b'{"label":"2","amount":2}\n'
+                    b'{"label":"1","amount":1}\n'
+                    b'{"label":"20","amount":20}\n'
+                ),
+                "amounts.jsonl",
+            )
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 201, response.get_json()
+    dataset = response.get_json()["dataset"]
+    assert dataset["extension"] in {"jsonl", "ndjson"}
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("JSONL preview and records must use the bounded page reader.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    preview = client.get(
+        f"/api/v1/datasets/{dataset['id']}/preview?offset=1&limit=2"
+    )
+    assert preview.status_code == 200, preview.get_json()
+    records = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?offset=1&limit=2"
+    )
+    assert records.status_code == 200, records.get_json()
+    assert records.get_json()["rows"] == preview.get_json()["rows"]
+    assert records.get_json()["total_rows"] == 4

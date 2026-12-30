@@ -823,3 +823,60 @@ def test_ipc_page_rejects_width_before_scanning(tmp_path, monkeypatch):
             max_file_bytes=1_000,
         )
     assert observed["scanner_calls"] == 0
+
+
+
+def test_jsonl_page_returns_requested_rows_and_uses_profile_dtypes(tmp_path):
+    from app.data.readers import read_jsonl_page
+
+    path = tmp_path / "paged.jsonl"
+    path.write_text(
+        '{"label":"10","amount":10}\n'
+        '{"label":"2","amount":2}\n'
+        '{"label":"1","amount":1}\n'
+        '{"label":"20","amount":20}\n',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_jsonl_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        max_record_bytes=1_000,
+        columns=["label", "amount"],
+        dtype_map={"label": "object", "amount": "int64"},
+    )
+    assert total_rows == 4
+    assert frame["label"].tolist() == ["2", "1"]
+    assert frame["amount"].tolist() == [2, 1]
+    assert str(frame["label"].dtype) == "object"
+
+
+def test_jsonl_page_preflights_row_limits_before_pandas_chunks(tmp_path, monkeypatch):
+    from app.data.readers import read_jsonl_page
+
+    path = tmp_path / "too-many.jsonl"
+    path.write_text(
+        '{"value":1}\n{"value":2}\n{"value":3}\n',
+        encoding="utf-8",
+    )
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("JSONL preflight must reject before Pandas opens chunks.")
+
+    monkeypatch.setattr(pd, "read_json", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="configured limit of 2 rows"):
+        read_jsonl_page(
+            path,
+            offset=0,
+            limit=1,
+            max_rows=2,
+            max_columns=5,
+            max_total_cells=50,
+            max_file_bytes=10_000,
+            max_record_bytes=1_000,
+            columns=["value"],
+        )
