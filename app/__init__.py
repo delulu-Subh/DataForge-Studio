@@ -54,6 +54,11 @@ def _apply_configuration(app: Flask, config: Any) -> None:
 
 
 def _validate_runtime_configuration(app: Flask) -> None:
+    # Preserve defaults when tests or embedding applications provide partial
+    # configuration mappings rather than importing the Config class.
+    app.config.setdefault("MAX_COLUMNS", 500)
+    app.config.setdefault("MAX_TOTAL_CELLS", 5_000_000)
+    app.config.setdefault("PUBLIC_GUEST_CREATIONS_PER_HOUR", 30)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
 
