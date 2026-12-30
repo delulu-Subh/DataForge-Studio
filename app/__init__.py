@@ -304,6 +304,21 @@ def create_app(test_config: Any = None) -> Flask:
     _configure_trusted_proxy(app)
 
     init_db(app.config["DATABASE_PATH"])
+    from .maintenance import process_pending_file_cleanup
+    cleanup_result = process_pending_file_cleanup(
+        app.config["DATABASE_PATH"],
+        {
+            "uploads": app.config["UPLOAD_FOLDER"],
+            "reports": app.config["REPORT_FOLDER"],
+            "runs": app.config["RUN_FOLDER"],
+        },
+        logger=app.logger,
+    )
+    if cleanup_result["failed"]:
+        app.logger.warning(
+            "Filesystem cleanup has %s failed item(s) pending retry.",
+            cleanup_result["failed"],
+        )
     access_mode = str(app.config.get("ACCESS_MODE", "local")).strip().lower()
     if access_mode == "basic":
         ensure_basic_user(
