@@ -324,6 +324,7 @@ def _read_dataset_json_sorted_page(
             },
             transform=transform,
             temp_dir=temp_root,
+            max_spool_bytes=max_spool_bytes,
         )
 
         for column, dtype in datetime_dtypes.items():
@@ -556,6 +557,7 @@ def _read_dataset_columnar_sorted_page(
             },
             transform=transform,
             temp_dir=temp_root,
+            max_spool_bytes=max_spool_bytes,
         )
         for column, dtype in datetime_dtypes.items():
             if column not in page_frame.columns:
@@ -883,6 +885,7 @@ def _read_dataset_excel_sorted_page(
             },
             transform=transform,
             temp_dir=temp_root,
+            max_spool_bytes=max_spool_bytes,
         )
         for column, dtype in datetime_dtypes.items():
             if column not in page_frame.columns:
@@ -2585,6 +2588,9 @@ def dataset_records(dataset_id):
                         frame, query, requested_filters
                     ),
                     temp_dir=current_app.config.get("TEMP_FOLDER"),
+                    max_spool_bytes=current_app.config.get(
+                        "MAX_SORTED_EXPORT_SPOOL_BYTES", 512 * 1024 * 1024
+                    ),
                 )
                 page_frame = page_frame.reindex(columns=visible_columns)
                 records = [
