@@ -68,7 +68,7 @@ def _preflight_csv(
     max_total_cells: int | None,
     max_field_chars: int,
     max_record_bytes: int,
-) -> None:
+) -> tuple[int, list[str], str, str]:
     """Scan CSV structure before Pandas allocates a DataFrame."""
     encodings = ("utf-8-sig", "utf-8", "cp1252", "latin-1")
     last_error: Exception | None = None
@@ -133,7 +133,7 @@ def _preflight_csv(
                                 )
                     finally:
                         csv.field_size_limit(previous_field_limit)
-            return
+            return rows, header, selected_delimiter, encoding
         except UnicodeDecodeError as exc:
             last_error = exc
         except csv.Error as exc:
@@ -323,6 +323,111 @@ def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None
                 except Exception as retry_error:  # keep the most useful parser failure
                     last_error = retry_error
     raise DatasetReadError(f"Could not parse delimited file: {last_error}")
+
+
+def _normalized_column_names(columns: Iterable[Any]) -> list[str]:
+    normalized = [
+        str(column).strip() or f"unnamed_{index + 1}"
+        for index, column in enumerate(columns)
+    ]
+    if len(set(normalized)) == len(normalized):
+        return normalized
+    seen: dict[str, int] = {}
+    output: list[str] = []
+    for column in normalized:
+        seen[column] = seen.get(column, 0) + 1
+        output.append(column if seen[column] == 1 else f"{column}_{seen[column]}")
+    return output
+
+
+def read_csv_page(
+    path: str | Path,
+    extension: str,
+    *,
+    offset: int,
+    limit: int,
+    max_rows: int,
+    max_columns: int,
+    max_total_cells: int,
+    max_file_bytes: int,
+    max_field_chars: int,
+    max_record_bytes: int,
+) -> tuple[pd.DataFrame, int]:
+    """Return one CSV-family page using bounded Pandas chunks after full preflight."""
+    path = Path(path)
+    if extension.lower() not in {"csv", "tsv", "txt"}:
+        raise DatasetReadError("Chunked page reads currently support CSV, TSV and TXT.")
+    if isinstance(offset, bool) or int(offset) < 0:
+        raise DatasetReadError("Page offset must be a non-negative integer.")
+    page_offset = int(offset)
+    page_limit = _check_limit(limit, "page-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    field_limit = _check_limit(max_field_chars, "field-size")
+    record_limit = _check_limit(max_record_bytes, "record-size")
+
+    try:
+        file_size = path.stat().st_size
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect uploaded file: {exc}") from exc
+    if file_limit is not None and file_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+
+    delimiter = "\t" if extension.lower() == "tsv" else None
+    total_rows, header, selected_delimiter, encoding = _preflight_csv(
+        path,
+        delimiter,
+        row_limit,
+        column_limit,
+        cell_limit,
+        field_limit,
+        record_limit,
+    )
+    normalized_header = _normalized_column_names(header)
+
+    parts: list[pd.DataFrame] = []
+    position = 0
+    batch_size = min(1_024, page_limit)
+    reader = pd.read_csv(
+        path,
+        sep=selected_delimiter,
+        encoding=encoding,
+        header=0,
+        names=normalized_header,
+        chunksize=batch_size,
+        low_memory=False,
+    )
+    try:
+        for batch in reader:
+            batch_start = position
+            position += len(batch)
+            batch_end = position
+            requested_end = page_offset + page_limit
+            if batch_end <= page_offset:
+                continue
+            if batch_start >= requested_end:
+                break
+            start_in_batch = max(0, page_offset - batch_start)
+            end_in_batch = min(len(batch), requested_end - batch_start)
+            if end_in_batch > start_in_batch:
+                parts.append(batch.iloc[start_in_batch:end_in_batch])
+            if position >= requested_end:
+                break
+    except (UnicodeDecodeError, pd.errors.ParserError) as exc:
+        raise DatasetReadError(f"Could not read CSV page: {exc}") from exc
+    finally:
+        reader.close()
+
+    if parts:
+        page = pd.concat(parts, ignore_index=True)
+        page.columns = normalized_header
+    else:
+        page = pd.DataFrame(columns=normalized_header)
+    return page, total_rows
 
 
 def _json_record_dimensions(record: Any) -> tuple[set[str], int]:
@@ -986,15 +1091,5 @@ def read_dataset(
     if max_rows is not None and len(frame) > max_rows:
         raise DatasetReadError(f"Dataset exceeds the configured limit of {max_rows:,} rows.")
 
-    frame.columns = [
-        str(column).strip() or f"unnamed_{index + 1}"
-        for index, column in enumerate(frame.columns)
-    ]
-    if frame.columns.duplicated().any():
-        seen: dict[str, int] = {}
-        new_columns: list[str] = []
-        for column in frame.columns:
-            seen[column] = seen.get(column, 0) + 1
-            new_columns.append(column if seen[column] == 1 else f"{column}_{seen[column]}")
-        frame.columns = new_columns
+    frame.columns = _normalized_column_names(frame.columns)
     return frame
