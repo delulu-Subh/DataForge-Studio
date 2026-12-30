@@ -168,11 +168,6 @@ def main() -> int:
             'Content-Disposition: form-data; name="file"; filename="dataforge-smoke.csv"\r\n'
             "Content-Type: text/csv\r\n\r\n"
         ).encode("ascii") + CSV_CONTENT + f"\r\n--{boundary}--\r\n".encode("ascii")
-        upload = client.json(
-            "/api/v1/datasets/upload",
-            method="POST",
-            data=None,
-        ) if False else None
         body, response_headers, status = client.request(
             "/api/v1/datasets/upload",
             method="POST",
@@ -270,6 +265,24 @@ def main() -> int:
         # Remove the synthetic dataset; dataset deletion cascades through reports/runs.
         if dataset_id and csrf:
             cleanup_error = None
+            # Stop an unfinished job before deleting its dataset.
+            if job_id:
+                try:
+                    current_job = client.json(f"/api/v1/jobs/{job_id}").get("job", {})
+                    if current_job.get("status") in {"queued", "running"}:
+                        client.json(
+                            f"/api/v1/jobs/{job_id}/cancel",
+                            method="POST",
+                            csrf=csrf,
+                            expected=(202,),
+                        )
+                        for _ in range(20):
+                            current_job = client.json(f"/api/v1/jobs/{job_id}").get("job", {})
+                            if current_job.get("status") not in {"queued", "running"}:
+                                break
+                            time.sleep(2)
+                except SmokeFailure as exc:
+                    print(f"WARNING: job cancellation was not confirmed: {exc}", file=sys.stderr)
             for attempt in range(12):
                 try:
                     result = client.json(
