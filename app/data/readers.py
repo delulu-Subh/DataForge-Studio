@@ -605,6 +605,60 @@ def _bounded_arrow_table_to_frame(
     return table.to_pandas()
 
 
+def _preflight_jsonl(
+    path: Path,
+    *,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_record_bytes: int,
+) -> None:
+    """Validate JSON Lines one record at a time before Pandas reads the file."""
+    rows = 0
+    cells = 0
+    columns: set[str] = set()
+    try:
+        with path.open("r", encoding="utf-8-sig") as handle:
+            while True:
+                line = handle.readline(max_record_bytes + 1)
+                if line == "":
+                    break
+                if len(line.encode("utf-8")) > max_record_bytes:
+                    raise DatasetReadError(
+                        f"JSON Lines record exceeds the configured {max_record_bytes:,}-byte limit."
+                    )
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise DatasetReadError(
+                        f"Invalid JSON Lines record {rows + 1}: {exc.msg}."
+                    ) from exc
+                record_columns, record_cells = _json_record_dimensions(record)
+                columns.update(record_columns)
+                cells += record_cells
+                rows += 1
+                if max_rows is not None and rows > max_rows:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                    )
+                if max_columns is not None and len(columns) > max_columns:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                    )
+                if max_total_cells is not None and cells > max_total_cells:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                    )
+    except DatasetReadError:
+        raise
+    except UnicodeDecodeError as exc:
+        raise DatasetReadError("JSON Lines file must be valid UTF-8.") from exc
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to preflight JSON Lines file: {exc}") from exc
+
+
 def _read_parquet(
     path: Path,
     max_rows: int | None,
@@ -776,25 +830,67 @@ def read_dataset(
     delimiter: str | None = None,
     max_columns: int | None = 500,
     max_total_cells: int | None = 5_000_000,
+    max_file_bytes: int | None = 262_144_000,
+    max_field_chars: int = 1_048_576,
+    max_record_bytes: int = 8_388_608,
+    max_archive_entries: int = 10_000,
+    max_expanded_bytes: int = 268_435_456,
+    max_compression_ratio: float = 1_000.0,
 ) -> pd.DataFrame:
     path = Path(path)
     ext = (extension or path.suffix.lstrip(".")).lower()
-    if max_rows is not None:
-        try:
-            max_rows = int(max_rows)
-        except (TypeError, ValueError) as exc:
-            raise DatasetReadError("The configured row limit must be a positive integer.") from exc
-        if max_rows < 1:
-            raise DatasetReadError("The configured row limit must be a positive integer.")
+    max_rows = _check_limit(max_rows, "row") if max_rows is not None else None
+    max_columns = _check_limit(max_columns, "column") if max_columns is not None else None
+    max_total_cells = (
+        _check_limit(max_total_cells, "total-cell")
+        if max_total_cells is not None else None
+    )
+    max_file_bytes = _check_limit(max_file_bytes, "file-size") if max_file_bytes is not None else None
+    max_field_chars = _check_limit(max_field_chars, "field-size") or 1_048_576
+    max_record_bytes = _check_limit(max_record_bytes, "record-size") or 8_388_608
+    max_archive_entries = _check_limit(max_archive_entries, "archive-entry") or 10_000
+    max_expanded_bytes = _check_limit(max_expanded_bytes, "expanded-size") or 268_435_456
+    try:
+        compression_ratio = float(max_compression_ratio)
+    except (TypeError, ValueError) as exc:
+        raise DatasetReadError("The configured archive compression ratio must be positive.") from exc
+    if compression_ratio <= 0:
+        raise DatasetReadError("The configured archive compression ratio must be positive.")
+
+    try:
+        file_size = path.stat().st_size
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect uploaded file: {exc}") from exc
+    if max_file_bytes is not None and file_size > max_file_bytes:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {max_file_bytes:,} bytes."
+        )
 
     try:
         if ext in {"csv", "tsv", "txt"}:
+            selected_delimiter = delimiter or ("\t" if ext == "tsv" else None)
+            _preflight_csv(
+                path,
+                selected_delimiter,
+                max_rows,
+                max_columns,
+                max_total_cells,
+                max_field_chars,
+                max_record_bytes,
+            )
             frame = _read_csv(
                 path,
-                delimiter or ("\t" if ext == "tsv" else None),
+                selected_delimiter,
                 max_rows + 1 if max_rows is not None else None,
             )
         elif ext in {"jsonl", "ndjson"}:
+            _preflight_jsonl(
+                path,
+                max_rows=max_rows,
+                max_columns=max_columns,
+                max_total_cells=max_total_cells,
+                max_record_bytes=max_record_bytes,
+            )
             frame = pd.read_json(
                 path,
                 lines=True,
@@ -802,7 +898,13 @@ def read_dataset(
             )
         elif ext == "json":
             if max_rows is not None:
-                frame = _read_json_bounded(path, max_rows)
+                frame = _read_json_bounded(
+                    path,
+                    max_rows,
+                    max_columns=max_columns,
+                    max_total_cells=max_total_cells,
+                    max_record_bytes=max_record_bytes,
+                )
             else:
                 try:
                     frame = pd.read_json(path)
@@ -813,16 +915,38 @@ def read_dataset(
                         raw = raw.get("data", raw)
                     frame = pd.json_normalize(raw)
         elif ext in {"xlsx", "xlsm", "xls"}:
+            _preflight_excel(
+                path,
+                ext,
+                max_rows=max_rows,
+                max_columns=max_columns,
+                max_total_cells=max_total_cells,
+                max_archive_entries=max_archive_entries,
+                max_expanded_bytes=max_expanded_bytes,
+                max_compression_ratio=compression_ratio,
+            )
             frame = pd.read_excel(
                 path,
                 nrows=max_rows + 1 if max_rows is not None else None,
             )
         elif ext == "parquet":
-            frame = _read_parquet(path, max_rows)
+            frame = _read_parquet(
+                path,
+                max_rows,
+                max_columns=max_columns,
+                max_total_cells=max_total_cells,
+                max_expanded_bytes=max_expanded_bytes,
+            )
         elif ext == "feather":
-            frame = _read_feather(path, max_rows)
+            frame = _read_feather(
+                path, max_rows, max_columns=max_columns,
+                max_total_cells=max_total_cells,
+            )
         elif ext == "arrow":
-            frame = _read_arrow(path, max_rows)
+            frame = _read_arrow(
+                path, max_rows, max_columns=max_columns,
+                max_total_cells=max_total_cells,
+            )
         else:
             raise DatasetReadError(f"Unsupported file format: {ext}")
     except ImportError as exc:
@@ -834,20 +958,23 @@ def read_dataset(
 
     if frame is None or len(frame.columns) == 0:
         raise DatasetReadError("The file does not contain a readable table.")
-    if max_columns is not None and len(frame.columns) > int(max_columns):
+    if max_columns is not None and len(frame.columns) > max_columns:
         raise DatasetReadError(
-            f"Dataset exceeds the configured limit of {int(max_columns):,} columns."
+            f"Dataset exceeds the configured limit of {max_columns:,} columns."
         )
-    if max_total_cells is not None and len(frame) * len(frame.columns) > int(max_total_cells):
+    if max_total_cells is not None and len(frame) * len(frame.columns) > max_total_cells:
         raise DatasetReadError(
-            f"Dataset exceeds the configured limit of {int(max_total_cells):,} cells."
+            f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
         )
     if frame.empty:
         raise DatasetReadError("The dataset contains column headers but no data rows.")
     if max_rows is not None and len(frame) > max_rows:
         raise DatasetReadError(f"Dataset exceeds the configured limit of {max_rows:,} rows.")
 
-    frame.columns = [str(column).strip() or f"unnamed_{index + 1}" for index, column in enumerate(frame.columns)]
+    frame.columns = [
+        str(column).strip() or f"unnamed_{index + 1}"
+        for index, column in enumerate(frame.columns)
+    ]
     if frame.columns.duplicated().any():
         seen: dict[str, int] = {}
         new_columns: list[str] = []
