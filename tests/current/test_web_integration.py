@@ -1188,3 +1188,77 @@ def test_columnar_sorted_export_streams_with_bounded_disk_spools(
     )
     assert actual == expected
     response.close()
+
+def test_xlsx_sorted_records_and_export_use_bounded_disk_readers(
+    web_app, monkeypatch
+):
+    import csv
+    import pandas as pd
+    from openpyxl import Workbook
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["region", "amount"])
+    sheet.append(["East", 5])
+    sheet.append(["East", 20])
+    sheet.append(["North", 30])
+    sheet.append(["East", 40])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    buffer.seek(0)
+    uploaded = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (buffer, "sorted-regions.xlsx")},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+    source_frame = pd.DataFrame({
+        "region": ["East", "East", "North", "East"],
+        "amount": [5, 20, 30, 40],
+    })
+
+    def bounded_excel_frames(path, extension, **kwargs):
+        assert extension == "xlsx"
+        assert kwargs["columns"] == ["region", "amount"]
+        yield source_frame.iloc[:2].copy()
+        yield source_frame.iloc[2:].copy()
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Sorted Excel operations must use bounded read-only batches.")
+
+    monkeypatch.setattr("app.web.iter_excel_frames", bounded_excel_frames)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({
+        "filters": filters,
+        "sort_by": "amount",
+        "sort_dir": "asc",
+        "offset": 1,
+        "limit": 1,
+    })
+    page = client.get(f"/api/v1/datasets/{dataset['id']}/records?{query}")
+    assert page.status_code == 200, page.get_json()
+    assert page.get_json()["total_rows"] == 3
+    assert page.get_json()["rows"] == [{"region": "North", "amount": 30}]
+
+    export_query = urlencode({
+        "filters": filters,
+        "sort_by": "amount",
+        "sort_dir": "asc",
+    })
+    exported = client.get(
+        f"/api/v1/datasets/{dataset['id']}/export?{export_query}"
+    )
+    assert exported.status_code == 200, exported.get_data(as_text=True)
+    table = list(csv.reader(io.StringIO(exported.get_data(as_text=True).lstrip("\ufeff"))))
+    assert table[0] == ["region", "amount"]
+    assert [int(row[1]) for row in table[1:]] == [20, 30, 40]
+    page.close()
+    exported.close()
