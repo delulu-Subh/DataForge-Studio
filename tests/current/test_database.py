@@ -5,12 +5,14 @@ import warnings
 import pytest
 
 from app.database import (
+    PublicApiRateLimitError,
     PublicGuestRateLimitError,
+    check_public_api_rate_limit,
     ensure_public_guest,
     init_db,
     mark_interrupted_jobs,
 )
-from app.repositories import Repository
+from app.repositories import Repository, WorkspaceQuotaExceeded
 
 
 def test_dataset_run_report_and_job_persist(tmp_path):
@@ -184,3 +186,89 @@ def test_public_guest_creation_limit_is_separate_per_ip(tmp_path):
     second = "guest_" + "d" * 32
     ensure_public_guest(database, first, remote_addr="203.0.113.11", max_per_hour=1)
     assert ensure_public_guest(database, second, remote_addr="203.0.113.12", max_per_hour=1) == second
+
+
+def test_public_api_rate_limit_is_per_ip_and_windowed(tmp_path):
+    database = tmp_path / "public-api-limit.sqlite3"
+    init_db(database)
+
+    assert check_public_api_rate_limit(database, "203.0.113.20", 2) is True
+    assert check_public_api_rate_limit(database, "203.0.113.20", 2) is True
+    with pytest.raises(PublicApiRateLimitError):
+        check_public_api_rate_limit(database, "203.0.113.20", 2)
+
+    # A different IP receives an independent budget.
+    assert check_public_api_rate_limit(database, "203.0.113.21", 2) is True
+
+
+def test_dataset_count_and_storage_quotas_are_transactional(tmp_path):
+    database = tmp_path / "workspace-quota.sqlite3"
+    init_db(database)
+    repo = Repository(database, owner_id="guest_owner")
+
+    def record(dataset_id, file_size):
+        return {
+            "id": dataset_id, "filename": f"{dataset_id}.csv",
+            "stored_name": f"{dataset_id}.csv", "extension": "csv",
+            "file_size": file_size, "sha256": "hash", "row_count": 1,
+            "column_count": 1, "created_at": "2026-01-01T00:00:00+00:00",
+            "profile": {"row_count": 1, "columns": []},
+        }
+
+    # Create the principal required by the ownership FK.
+    from app.database import connect
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("guest_owner", "guest-owner@example.invalid", "now"),
+        )
+
+    repo.create_dataset(record("d1", 40), max_datasets=2, max_storage_bytes=100)
+    repo.create_dataset(record("d2", 50), max_datasets=2, max_storage_bytes=100)
+
+    with pytest.raises(WorkspaceQuotaExceeded, match="dataset-count"):
+        repo.create_dataset(record("d3", 1), max_datasets=2, max_storage_bytes=100)
+
+    with pytest.raises(WorkspaceQuotaExceeded, match="storage limit"):
+        Repository(database, owner_id="guest_owner").create_dataset(
+            record("d3", 20), max_datasets=3, max_storage_bytes=100
+        )
+
+
+def test_saved_analysis_run_quota_is_checked_before_job_insert(tmp_path):
+    database = tmp_path / "report-quota.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("owner", "owner@example.invalid", "now"),
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                row_count,column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("d1", "owner", "data.csv", "d1.csv", "csv", 1, "hash",
+             1, 1, "now", "{}"),
+        )
+        connection.execute(
+            """INSERT INTO analysis_runs
+               (id,dataset_id,owner_id,analysis_mode,config_json,result_json,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            ("r1", "d1", "owner", "automatic", "{}", "{}", "now"),
+        )
+
+    repo = Repository(database)
+    with pytest.raises(WorkspaceQuotaExceeded, match="saved analysis reports"):
+        repo.create_job(
+            {
+                "id": "job1", "dataset_id": "d1", "status": "queued",
+                "progress": 0, "stage": "queued", "config": {},
+                "created_at": "now", "updated_at": "now",
+            },
+            max_active_jobs=2,
+            max_analysis_runs=1,
+        )
+    assert repo.get_job("job1") is None
