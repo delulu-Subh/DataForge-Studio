@@ -367,3 +367,20 @@ def test_parquet_metadata_width_rejects_before_batch_reads(tmp_path, monkeypatch
 
     with pytest.raises(DatasetReadError, match="limit of 2 columns"):
         read_dataset(path, extension="parquet", max_columns=2)
+
+
+def test_json_record_spanning_multiple_chunks_is_decoded_correctly(tmp_path):
+    path = tmp_path / "chunked-record.json"
+    value = "x" * 70_000
+    path.write_text(
+        '[{"name":"large","payload":"' + value + '"}]',
+        encoding="utf-8",
+    )
+    frame = read_dataset(
+        path,
+        max_rows=1,
+        max_record_bytes=100_000,
+        max_total_cells=2,
+    )
+    assert frame.loc[0, "name"] == "large"
+    assert len(frame.loc[0, "payload"]) == 70_000
