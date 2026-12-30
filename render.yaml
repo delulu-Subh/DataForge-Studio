@@ -109,6 +109,17 @@ services:
       - key: DATAFORGE_GUEST_RETENTION_DAYS
         value: "30"
 
+      # Run the bounded guest-retention sweep in the single web worker so it
+      # uses the same SQLite database and persistent disk as guest requests.
+      - key: DATAFORGE_MAINTENANCE_WORKER_ENABLED
+        value: "1"
+      - key: DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS
+        value: "300"
+      - key: DATAFORGE_MAINTENANCE_INTERVAL_SECONDS
+        value: "86400"
+      - key: DATAFORGE_MAINTENANCE_BATCH_LIMIT
+        value: "100"
+
       - key: DATAFORGE_MAX_ACTIVE_JOBS
         value: "1"
 
