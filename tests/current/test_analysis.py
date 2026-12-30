@@ -702,7 +702,7 @@ def test_pairwise_missingness_uses_each_pairs_own_sample_size(monkeypatch):
     assert result["adjustment"]["total_tests"] == 4
 
 
-def test_small_sample_ties_non_finite_and_missing_values_never_get_asymptotic_p_values():
+def test_small_sample_ties_retain_pearson_but_suppress_spearman_inference():
     import numpy as np
     import pandas as pd
     from app.analysis.engine import _correlations
