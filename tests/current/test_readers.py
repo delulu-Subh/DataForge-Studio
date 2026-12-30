@@ -1226,3 +1226,66 @@ def test_ipc_filtered_page_applies_transform_per_batch_and_counts_matches(
     assert observed["conversions"] == 3
     # The scanner batch is capped to the configured row limit plus one.
     assert observed["batch_size"] == 11
+
+
+
+def test_jsonl_filtered_page_uses_matching_row_offset_and_counts_all_matches(tmp_path):
+    from app.data.readers import read_jsonl_page
+
+    path = tmp_path / "filtered-page.jsonl"
+    path.write_text(
+        '{"region":"East","amount":10}\n'
+        '{"region":"East","amount":20}\n'
+        '{"region":"East","amount":30}\n'
+        '{"region":"West","amount":40}\n'
+        '{"region":"East","amount":50}\n',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_jsonl_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=20,
+        max_columns=5,
+        max_total_cells=100,
+        max_file_bytes=20_000,
+        max_record_bytes=2_000,
+        columns=["region", "amount"],
+        dtype_map={"region": "object", "amount": "int64"},
+        transform=lambda chunk: chunk.loc[
+            (chunk["region"] == "East") & (chunk["amount"] > 10)
+        ],
+    )
+    assert total_rows == 3
+    assert frame["amount"].tolist() == [30, 50]
+
+
+def test_json_filtered_page_uses_matching_row_offset_and_counts_all_matches(tmp_path):
+    from app.data.readers import read_json_page
+
+    path = tmp_path / "filtered-page.json"
+    path.write_text(
+        '[{"region":"East","amount":10},'
+        '{"region":"East","amount":20},'
+        '{"region":"East","amount":30},'
+        '{"region":"West","amount":40},'
+        '{"region":"East","amount":50}]',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_json_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=20,
+        max_columns=5,
+        max_total_cells=100,
+        max_file_bytes=20_000,
+        max_record_bytes=2_000,
+        columns=["region", "amount"],
+        dtype_map={"region": "object", "amount": "int64"},
+        transform=lambda chunk: chunk.loc[
+            (chunk["region"] == "East") & (chunk["amount"] > 10)
+        ],
+    )
+    assert total_rows == 3
+    assert frame["amount"].tolist() == [30, 50]

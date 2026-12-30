@@ -1815,7 +1815,7 @@ def read_json_page(
             filtered_end = matched_rows + len(filtered)
             if filtered_end > page_offset and matched_rows < page_end:
                 slice_start = max(0, page_offset - matched_rows)
-                slice_end = min(len(filtered), page_end - page_offset)
+                slice_end = min(len(filtered), page_end - matched_rows)
                 if slice_end > slice_start:
                     selected_parts.append(filtered.iloc[slice_start:slice_end].copy())
             matched_rows = filtered_end

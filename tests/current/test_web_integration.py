@@ -896,7 +896,7 @@ def test_json_records_search_and_supported_filters_use_bounded_page_reader(
     filters = json.dumps([
         {"column": "amount", "operator": "gt", "value": 10}
     ])
-    query = urlencode({"q": "East", "filters": filters, "offset": 0, "limit": 5})
+    query = urlencode({"q": "East", "filters": filters, "offset": 1, "limit": 1})
     response = client.get(f"/api/v1/datasets/{dataset['id']}/records?{query}")
     assert response.status_code == 200, response.get_json()
     result = response.get_json()
