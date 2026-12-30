@@ -1729,6 +1729,7 @@ def read_json_page(
     columns: list[str],
     dtype_map: dict[str, str] | None = None,
     datetime_dtypes: dict[str, str] | None = None,
+    transform=None,
 ) -> tuple[pd.DataFrame, int]:
     """Read a page from a JSON record array or top-level data array."""
     if isinstance(offset, bool) or int(offset) < 0:
@@ -1757,6 +1758,33 @@ def read_json_page(
         int(before.st_mtime_ns), int(before.st_ctime_ns),
     )
 
+    def restore_types(frame: pd.DataFrame) -> pd.DataFrame:
+        selected = frame.reindex(columns=columns).copy()
+        for column, dtype in (dtype_map or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                selected[column] = selected[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for JSON column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(selected[column], errors="coerce", utc=True)
+                    selected[column] = values.dt.tz_convert(timezone)
+                else:
+                    selected[column] = pd.to_datetime(selected[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for JSON column '{column}'."
+                ) from exc
+        return selected
+
     reader = _JSONStreamReader(
         source,
         chunk_size=min(65_536, (record_limit or 8_388_608) + 1),
@@ -1764,15 +1792,55 @@ def read_json_page(
     )
     seen_columns: set[str] = set()
     page_records: list[Any] = []
+    record_batch: list[Any] = []
+    selected_parts: list[pd.DataFrame] = []
     total_rows = 0
+    matched_rows = 0
     page_end = page_offset + page_limit
+
+    def process_batch(records: list[Any]) -> None:
+        nonlocal matched_rows
+        if not records:
+            return
+        try:
+            normalized = pd.json_normalize(records)
+            if len(normalized.columns) > len(columns):
+                raise DatasetPageUnsupported(
+                    "The JSON page normalized to more columns than the upload-time profile."
+                )
+            normalized = restore_types(normalized)
+            filtered = transform(normalized)
+            if not isinstance(filtered, pd.DataFrame):
+                raise DatasetReadError("Data Explorer JSON filter did not return a DataFrame.")
+            filtered_end = matched_rows + len(filtered)
+            if filtered_end > page_offset and matched_rows < page_end:
+                slice_start = max(0, page_offset - matched_rows)
+                slice_end = min(len(filtered), page_end - page_offset)
+                if slice_end > slice_start:
+                    selected_parts.append(filtered.iloc[slice_start:slice_end].copy())
+            matched_rows = filtered_end
+        except DatasetPageUnsupported:
+            raise
+        except (ValueError, TypeError) as exc:
+            raise DatasetReadError(f"Could not normalize a bounded JSON filter batch: {exc}") from exc
+
     try:
         for record in reader.iter_page_records(
             row_limit, column_limit, cell_limit, seen_columns
         ):
-            if page_offset <= total_rows < page_end:
-                page_records.append(record)
+            if transform is None:
+                if page_offset <= total_rows < page_end:
+                    page_records.append(record)
+            else:
+                record_batch.append(record)
+                if len(record_batch) >= 2_000:
+                    process_batch(record_batch)
+                    record_batch.clear()
             total_rows += 1
+
+        if transform is not None and record_batch:
+            process_batch(record_batch)
+            record_batch.clear()
     finally:
         reader.close()
 
@@ -1783,40 +1851,26 @@ def read_json_page(
             "The JSON document contains columns that differ from the upload-time profile."
         )
 
-    try:
-        frame = pd.json_normalize(page_records)
-        if len(frame.columns) > len(columns):
-            raise DatasetPageUnsupported(
-                "The JSON page normalized to more columns than the upload-time profile."
-            )
-        frame = frame.reindex(columns=columns)
-        for column, dtype in (dtype_map or {}).items():
-            if column not in frame.columns:
-                continue
-            try:
-                frame[column] = frame[column].astype(dtype)
-            except (TypeError, ValueError) as exc:
+    if transform is None:
+        try:
+            frame = pd.json_normalize(page_records)
+            if len(frame.columns) > len(columns):
                 raise DatasetPageUnsupported(
-                    f"Could not preserve the upload-time dtype for JSON column '{column}'."
-                ) from exc
-        for column, dtype in (datetime_dtypes or {}).items():
-            if column not in frame.columns:
-                continue
-            try:
-                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
-                    timezone = dtype[len("datetime64[ns, "):-1]
-                    values = pd.to_datetime(frame[column], errors="coerce", utc=True)
-                    frame[column] = values.dt.tz_convert(timezone)
-                else:
-                    frame[column] = pd.to_datetime(frame[column], errors="coerce")
-            except (TypeError, ValueError) as exc:
-                raise DatasetPageUnsupported(
-                    f"Could not preserve the upload-time datetime dtype for JSON column '{column}'."
-                ) from exc
-    except DatasetPageUnsupported:
-        raise
-    except (ValueError, TypeError) as exc:
-        raise DatasetReadError(f"Could not normalize a bounded JSON page: {exc}") from exc
+                    "The JSON page normalized to more columns than the upload-time profile."
+                )
+            frame = restore_types(frame)
+        except DatasetPageUnsupported:
+            raise
+        except (ValueError, TypeError) as exc:
+            raise DatasetReadError(f"Could not normalize a bounded JSON page: {exc}") from exc
+        result_rows = total_rows
+    else:
+        frame = (
+            pd.concat(selected_parts, ignore_index=True)
+            if selected_parts
+            else pd.DataFrame(columns=columns)
+        )
+        result_rows = matched_rows
 
     after = source.stat()
     current_signature = (
@@ -1827,7 +1881,9 @@ def read_json_page(
         raise DatasetReadError(
             "Dataset contents changed while the JSON page was being prepared."
         )
-    return frame, total_rows
+    return frame, result_rows
+
+
 
 def _bounded_arrow_table_to_frame(
     pa: Any,
@@ -1947,14 +2003,9 @@ def read_jsonl_page(
     columns: list[str],
     dtype_map: dict[str, str] | None = None,
     datetime_dtypes: dict[str, str] | None = None,
+    transform=None,
 ) -> tuple[pd.DataFrame, int]:
-    """Return a bounded JSON Lines page after a complete record/size preflight.
-
-    The first pass validates every record and computes the exact total row
-    count. The second pass uses Pandas' chunked JSONL reader, preserving
-    upload-time dtypes for globally mixed columns and retaining only rows in
-    the requested page.
-    """
+    """Return a bounded JSON Lines page after complete record/size preflight."""
     if isinstance(offset, bool) or int(offset) < 0:
         raise DatasetReadError("Page offset must be a non-negative integer.")
     page_offset = int(offset)
@@ -1977,11 +2028,8 @@ def read_jsonl_page(
             f"File exceeds the configured upload limit of {file_limit:,} bytes."
         )
     original_signature = (
-        int(before.st_dev),
-        int(before.st_ino),
-        int(before.st_size),
-        int(before.st_mtime_ns),
-        int(before.st_ctime_ns),
+        int(before.st_dev), int(before.st_ino), int(before.st_size),
+        int(before.st_mtime_ns), int(before.st_ctime_ns),
     )
 
     total_rows = _preflight_jsonl(
@@ -1994,6 +2042,34 @@ def read_jsonl_page(
     if total_rows == 0:
         raise DatasetReadError("Dataset contains no data rows.")
 
+    def restore_types(frame: pd.DataFrame) -> pd.DataFrame:
+        selected = frame.reindex(columns=columns).copy()
+        for column, dtype in (dtype_map or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                selected[column] = selected[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for JSON Lines column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(selected[column], errors="coerce", utc=True)
+                    selected[column] = values.dt.tz_convert(timezone)
+                else:
+                    selected[column] = pd.to_datetime(selected[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for JSON Lines column '{column}'."
+                ) from exc
+        return selected
+
+    reader = None
     try:
         reader = pd.read_json(
             source,
@@ -2004,43 +2080,36 @@ def read_jsonl_page(
             encoding="utf-8-sig",
         )
         row_cursor = 0
+        matched_rows = 0
         page_end = page_offset + page_limit
         selected_parts: list[pd.DataFrame] = []
         for chunk in reader:
             chunk_rows = len(chunk)
             chunk_end = row_cursor + chunk_rows
-            if chunk_end > page_offset and row_cursor < page_end:
-                slice_start = max(0, page_offset - row_cursor)
-                slice_end = min(chunk_rows, page_end - row_cursor)
-                if slice_end > slice_start:
-                    selected = chunk.iloc[slice_start:slice_end].reindex(columns=columns).copy()
-                    for column, dtype in (dtype_map or {}).items():
-                        if column not in selected.columns:
-                            continue
-                        try:
-                            selected[column] = selected[column].astype(dtype)
-                        except (TypeError, ValueError) as exc:
-                            raise DatasetPageUnsupported(
-                                f"Could not preserve the upload-time dtype for JSON Lines column '{column}'."
-                            ) from exc
-                    for column, dtype in (datetime_dtypes or {}).items():
-                        if column not in selected.columns:
-                            continue
-                        try:
-                            if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
-                                timezone = dtype[len("datetime64[ns, "):-1]
-                                values = pd.to_datetime(selected[column], errors="coerce", utc=True)
-                                selected[column] = values.dt.tz_convert(timezone)
-                            else:
-                                selected[column] = pd.to_datetime(selected[column], errors="coerce")
-                        except (TypeError, ValueError) as exc:
-                            raise DatasetPageUnsupported(
-                                f"Could not preserve the upload-time datetime dtype for JSON Lines column '{column}'."
-                            ) from exc
-                    selected_parts.append(selected)
+            if transform is None:
+                if chunk_end > page_offset and row_cursor < page_end:
+                    slice_start = max(0, page_offset - row_cursor)
+                    slice_end = min(chunk_rows, page_end - row_cursor)
+                    if slice_end > slice_start:
+                        selected_parts.append(
+                            restore_types(chunk.iloc[slice_start:slice_end])
+                        )
+            else:
+                normalized = restore_types(chunk)
+                filtered = transform(normalized)
+                if not isinstance(filtered, pd.DataFrame):
+                    raise DatasetReadError("Data Explorer JSONL filter did not return a DataFrame.")
+                filtered_end = matched_rows + len(filtered)
+                if filtered_end > page_offset and matched_rows < page_end:
+                    slice_start = max(0, page_offset - matched_rows)
+                    slice_end = min(len(filtered), page_end - matched_rows)
+                    if slice_end > slice_start:
+                        selected_parts.append(filtered.iloc[slice_start:slice_end].copy())
+                matched_rows = filtered_end
             row_cursor = chunk_end
-            if row_cursor >= page_end:
+            if transform is None and row_cursor >= page_end:
                 break
+
         page_frame = (
             pd.concat(selected_parts, ignore_index=True)
             if selected_parts
@@ -2051,22 +2120,20 @@ def read_jsonl_page(
     except (ValueError, TypeError, UnicodeDecodeError, pd.errors.ParserError) as exc:
         raise DatasetReadError(f"Could not read a bounded JSON Lines page: {exc}") from exc
     finally:
-        if "reader" in locals() and hasattr(reader, "close"):
+        if reader is not None and hasattr(reader, "close"):
             reader.close()
 
     after = source.stat()
     current_signature = (
-        int(after.st_dev),
-        int(after.st_ino),
-        int(after.st_size),
-        int(after.st_mtime_ns),
-        int(after.st_ctime_ns),
+        int(after.st_dev), int(after.st_ino), int(after.st_size),
+        int(after.st_mtime_ns), int(after.st_ctime_ns),
     )
     if current_signature != original_signature:
         raise DatasetReadError(
             "Dataset contents changed while the JSON Lines page was being prepared."
         )
-    return page_frame, total_rows
+    return page_frame, (total_rows if transform is None else matched_rows)
+
 
 
 def _read_parquet(

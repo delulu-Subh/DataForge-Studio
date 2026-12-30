@@ -857,3 +857,48 @@ def test_columnar_records_apply_search_and_filters_with_bounded_pages(
     assert [row["Amount"] for row in payload["rows"]] == [30]
     assert payload["total_rows"] == 1
     assert len(observed) == 1
+
+
+
+@pytest.mark.parametrize("extension,filename", [
+    ("json", "regions.json"),
+    ("jsonl", "regions.jsonl"),
+])
+def test_json_records_search_and_supported_filters_use_bounded_page_reader(
+    web_app, monkeypatch, extension, filename
+):
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    rows = [
+        {"region": "East", "amount": 5},
+        {"region": "West", "amount": 20},
+        {"region": "East", "amount": 30},
+        {"region": "North", "amount": 40},
+    ]
+    if extension == "json":
+        payload = json.dumps(rows).encode("utf-8")
+    else:
+        payload = "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+    uploaded = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (io.BytesIO(payload), filename)},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("JSON/JSONL search and filters must use bounded page readers.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({"q": "East", "filters": filters, "offset": 0, "limit": 5})
+    response = client.get(f"/api/v1/datasets/{dataset['id']}/records?{query}")
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["rows"] == [{"region": "East", "amount": 30}]
+    assert result["total_rows"] == 1
