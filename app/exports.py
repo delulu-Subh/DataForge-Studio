@@ -78,10 +78,21 @@ def export_excel(result, report, path):
     correlation_sheet.append(["Pearson tests", adjustment.get("pearson_tests")])
     correlation_sheet.append(["Spearman tests", adjustment.get("spearman_tests")])
     correlation_sheet.append(["Alpha", adjustment.get("alpha")])
-    correlation_sheet.append([
-        "Minimum sample size for asymptotic inference",
-        adjustment.get("minimum_sample_size_for_inference"),
-    ])
+    minimum_sample_size = adjustment.get("minimum_sample_size_for_inference", 501)
+    if isinstance(minimum_sample_size, dict):
+        correlation_sheet.append([
+            "Minimum Pearson sample size",
+            _excel_safe(minimum_sample_size.get("pearson")),
+        ])
+        correlation_sheet.append([
+            "Minimum Spearman sample size",
+            _excel_safe(minimum_sample_size.get("spearman")),
+        ])
+    else:
+        correlation_sheet.append([
+            "Minimum sample size for inference",
+            _excel_safe(minimum_sample_size),
+        ])
     correlation_sheet.append(["Pairs with suppressed p-values", adjustment.get("suppressed_pairs")])
     correlation_sheet.append(["Inference method", _excel_safe(adjustment.get("inference_method"))])
 
