@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from .database import connect, now_iso
 
@@ -139,6 +140,56 @@ class Repository:
         with connect(self.database_path) as conn:
             cur = conn.execute(sql, params)
             return cur.rowcount > 0
+
+    def delete_dataset_and_enqueue_cleanup(self, dataset_id):
+        """Delete dataset metadata and journal every file path in one SQLite transaction."""
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT stored_name FROM datasets WHERE id=?"
+            params = [dataset_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            dataset = conn.execute(sql, params).fetchone()
+            if not dataset:
+                return None
+
+            stored_name = str(dataset["stored_name"])
+            if not stored_name or Path(stored_name).name != stored_name:
+                raise ValueError("Dataset storage name is invalid.")
+            run_sql = "SELECT id FROM analysis_runs WHERE dataset_id=?"
+            run_params = [dataset_id]
+            if self.owner_id is not None:
+                run_sql += " AND owner_id=?"
+                run_params.append(self.owner_id)
+            run_ids = [
+                str(row["id"])
+                for row in conn.execute(run_sql, run_params).fetchall()
+            ]
+
+            now = now_iso()
+            cleanup_items = [("uploads", stored_name)]
+            for run_id in run_ids:
+                if len(run_id) != 32 or any(ch not in "0123456789abcdef" for ch in run_id):
+                    raise ValueError("Analysis run storage identifier is invalid.")
+                cleanup_items.extend((("reports", run_id), ("runs", f"{run_id}.json")))
+            for path_key, relative_path in cleanup_items:
+                conn.execute(
+                    """INSERT INTO pending_file_cleanup
+                       (id,path_key,relative_path,created_at)
+                       VALUES(?,?,?,?)""",
+                    (uuid.uuid4().hex, path_key, relative_path, now),
+                )
+
+            delete_sql = "DELETE FROM datasets WHERE id=?"
+            delete_params = [dataset_id]
+            if self.owner_id is not None:
+                delete_sql += " AND owner_id=?"
+                delete_params.append(self.owner_id)
+            cursor = conn.execute(delete_sql, delete_params)
+            if cursor.rowcount != 1:
+                return None
+            return {"deleted_analysis_runs": len(run_ids), "cleanup_items": len(cleanup_items)}
 
     def create_job(self, job, *, max_active_jobs=None, max_analysis_runs=None):
         with connect(self.database_path) as conn:
@@ -440,6 +491,34 @@ class Repository:
         with connect(self.database_path) as conn:
             cur = conn.execute(sql, params)
             return cur.rowcount > 0
+
+    def delete_run_and_enqueue_cleanup(self, run_id):
+        """Delete one run and journal its filesystem artifacts atomically."""
+        if len(str(run_id)) != 32 or any(ch not in "0123456789abcdef" for ch in str(run_id)):
+            return False
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT id FROM analysis_runs WHERE id=?"
+            params = [run_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            row = conn.execute(sql, params).fetchone()
+            if not row:
+                return False
+            now = now_iso()
+            for path_key, relative_path in (
+                ("reports", run_id),
+                ("runs", f"{run_id}.json"),
+            ):
+                conn.execute(
+                    """INSERT INTO pending_file_cleanup
+                       (id,path_key,relative_path,created_at)
+                       VALUES(?,?,?,?)""",
+                    (uuid.uuid4().hex, path_key, relative_path, now),
+                )
+            cursor = conn.execute("DELETE FROM analysis_runs WHERE id=?", (run_id,))
+            return cursor.rowcount == 1
 
     def save_report(self, report):
         with connect(self.database_path) as conn:
