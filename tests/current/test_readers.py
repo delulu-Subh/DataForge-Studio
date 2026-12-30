@@ -1071,3 +1071,157 @@ def test_excel_page_declines_xls_and_rejects_profile_header_mismatch(tmp_path):
             max_compression_ratio=1_000,
             columns=["wrong", "header"],
         )
+
+
+
+def test_parquet_filtered_page_applies_transform_per_batch_and_counts_matches(
+    tmp_path, monkeypatch
+):
+    import sys
+    import types
+    from app.data.readers import read_parquet_page
+
+    path = tmp_path / "filtered.parquet"
+    path.write_bytes(b"mock parquet marker")
+    observed = {"batches": 0, "conversions": 0}
+
+    class FakeBatch:
+        def __init__(self, rows):
+            self.rows = rows
+            self.num_rows = len(rows)
+
+        def to_pandas(self):
+            observed["conversions"] += 1
+            return pd.DataFrame(self.rows, columns=["Region", "Amount"])
+
+    class FakeMetadata:
+        num_columns = 2
+        num_rows = 6
+        num_row_groups = 1
+
+        def row_group(self, index):
+            return types.SimpleNamespace(total_byte_size=128)
+
+    class FakeSchema:
+        num_fields = 2
+        names = ["Region", "Amount"]
+
+    class FakeParquetFile:
+        metadata = FakeMetadata()
+        schema_arrow = FakeSchema()
+
+        def __init__(self, source):
+            self.source = source
+
+        def iter_batches(self, batch_size):
+            for rows in (
+                [("East", 5), ("West", 20)],
+                [("East", 30), ("East", 40)],
+                [("North", 50), ("East", 60)],
+            ):
+                observed["batches"] += 1
+                yield FakeBatch(rows)
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pq = types.ModuleType("pyarrow.parquet")
+    fake_pq.ParquetFile = FakeParquetFile
+    fake_pa.parquet = fake_pq
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", fake_pq)
+
+    frame, total_rows = read_parquet_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        max_expanded_bytes=10_000,
+        transform=lambda chunk: chunk.loc[
+            (chunk["Region"] == "East") & (chunk["Amount"] > 10)
+        ],
+    )
+
+    assert total_rows == 3
+    assert frame.to_dict(orient="records") == [
+        {"Region": "East", "Amount": 40},
+        {"Region": "East", "Amount": 60},
+    ]
+    assert observed == {"batches": 3, "conversions": 3}
+
+
+def test_ipc_filtered_page_applies_transform_per_batch_and_counts_matches(
+    tmp_path, monkeypatch
+):
+    import sys
+    import types
+    from app.data.readers import read_ipc_page
+
+    path = tmp_path / "filtered.arrow"
+    path.write_bytes(b"mock arrow file")
+    observed = {"batch_size": None, "batches": 0, "conversions": 0}
+
+    class FakeSchema:
+        num_fields = 2
+        names = ["Region", "Amount"]
+
+    class FakeBatch:
+        def __init__(self, rows):
+            self.rows = rows
+            self.num_rows = len(rows)
+
+        def to_pandas(self):
+            observed["conversions"] += 1
+            return pd.DataFrame(self.rows, columns=["Region", "Amount"])
+
+        def slice(self, offset, length):
+            return FakeBatch(self.rows[offset:offset + length])
+
+    class FakeScanner:
+        def to_batches(self):
+            for rows in (
+                [("East", 5), ("West", 20)],
+                [("East", 30), ("East", 40)],
+                [("North", 50), ("East", 60)],
+            ):
+                observed["batches"] += 1
+                yield FakeBatch(rows)
+
+    class FakeDataset:
+        schema = FakeSchema()
+
+        def scanner(self, batch_size):
+            observed["batch_size"] = batch_size
+            return FakeScanner()
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pa.ArrowInvalid = type("ArrowInvalid", (Exception,), {})
+    fake_pa.ArrowTypeError = type("ArrowTypeError", (Exception,), {})
+    fake_ds = types.ModuleType("pyarrow.dataset")
+    fake_ds.dataset = lambda source, format: FakeDataset()
+    fake_pa.dataset = fake_ds
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.dataset", fake_ds)
+
+    frame, total_rows = read_ipc_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        transform=lambda chunk: chunk.loc[
+            (chunk["Region"] == "East") & (chunk["Amount"] > 10)
+        ],
+    )
+
+    assert total_rows == 3
+    assert frame.to_dict(orient="records") == [
+        {"Region": "East", "Amount": 40},
+        {"Region": "East", "Amount": 60},
+    ]
+    assert observed["batches"] == 3
+    assert observed["conversions"] == 3
+    assert observed["batch_size"] == 2_000
