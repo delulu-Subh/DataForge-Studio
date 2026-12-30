@@ -347,6 +347,79 @@ def _read_dataset_json_sorted_page(
         return page_frame, total_rows
 
 
+def _json_sorted_records_response(dataset, extension, query, requested_filters):
+    """Handle a JSON/JSONL sorted records request or decline to the full-frame path."""
+    sort_by = request.args.get("sort_by")
+    if not sort_by or not _can_stream_explorer_filters(dataset, requested_filters):
+        return None
+    schema_columns = [
+        str(column.get("name"))
+        for column in dataset.get("profile", {}).get("columns", [])
+        if column.get("name") is not None
+    ]
+    if sort_by not in schema_columns:
+        return jsonify({"error":"invalid_sort","message":"Unknown sort column."}),400
+    sort_dir = request.args.get("sort_dir", "asc")
+    if sort_dir not in {"asc", "desc"}:
+        return jsonify({"error":"invalid_sort","message":"sort_dir must be asc or desc."}),400
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = min(200, max(1, int(request.args.get("limit", 50))))
+    except (TypeError, ValueError):
+        limit = 50
+    raw_columns = request.args.get("columns")
+    if raw_columns:
+        try:
+            visible_columns = json.loads(raw_columns)
+        except json.JSONDecodeError:
+            return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+        if (
+            not isinstance(visible_columns, list)
+            or not visible_columns
+            or any(column not in schema_columns for column in visible_columns)
+        ):
+            return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+    else:
+        visible_columns = schema_columns
+    try:
+        page_frame, total_rows = _read_dataset_json_sorted_page(
+            dataset,
+            extension=extension,
+            sort_by=sort_by,
+            ascending=(sort_dir == "asc"),
+            offset=offset,
+            limit=limit,
+            transform=lambda frame: _filter_explorer_chunk(
+                frame, query, requested_filters
+            ),
+        )
+    except (DatasetPageUnsupported, DatasetSortUnsupported):
+        return None
+    except DatasetReadError as exc:
+        return jsonify({"error":"read_failed","message":str(exc)}),422
+    except Exception as exc:
+        from .analysis.engine import AnalysisError
+        if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+            return jsonify({"error":"invalid_filter","message":str(exc)}),400
+        current_app.logger.exception("Disk-backed JSON Data Explorer sort failed")
+        return jsonify({"error":"explorer_failed","message":str(exc)}),422
+    page_frame = page_frame.reindex(columns=visible_columns)
+    records = [
+        {str(key): _safe_cell(value) for key, value in row.items()}
+        for row in page_frame.to_dict(orient="records")
+    ]
+    return jsonify({
+        "columns": list(page_frame.columns),
+        "rows": records,
+        "total_rows": total_rows,
+        "offset": offset,
+        "limit": limit,
+    })
+
+
 def _read_dataset_jsonl_page(dataset, *, offset, limit, transform=None):
     columns, dtype_map, datetime_dtypes = _dataset_jsonl_dtypes(dataset)
     return read_jsonl_page(
@@ -1256,6 +1329,13 @@ def dataset_records(dataset_id):
                     "limit": limit,
                 })
 
+        elif sort_by:
+            sorted_response = _json_sorted_records_response(
+                dataset, "json", query, requested_filters
+            )
+            if sorted_response is not None:
+                return sorted_response
+
     if dataset["extension"].lower() in {"jsonl", "ndjson"}:
         query = request.args.get("q", "").strip()[:250]
         try:
@@ -1375,6 +1455,13 @@ def dataset_records(dataset_id):
                     "offset": offset,
                     "limit": limit,
                 })
+
+        elif sort_by:
+            sorted_response = _json_sorted_records_response(
+                dataset, dataset["extension"].lower(), query, requested_filters
+            )
+            if sorted_response is not None:
+                return sorted_response
 
     if dataset["extension"].lower() in {"arrow", "feather"}:
         query = request.args.get("q", "").strip()[:250]
