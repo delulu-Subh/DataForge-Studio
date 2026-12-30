@@ -712,3 +712,46 @@ def test_jsonl_preview_and_unfiltered_records_use_bounded_page_reader(
     assert records.status_code == 200, records.get_json()
     assert records.get_json()["rows"] == preview.get_json()["rows"]
     assert records.get_json()["total_rows"] == 4
+
+
+
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_json_preview_and_unfiltered_records_use_bounded_page_reader(
+    web_app, monkeypatch, wrapped
+):
+    client = web_app.test_client()
+    payload = (
+        b'{"metadata":{"source":"demo"},"data":'
+        b'[{"name":"A","amount":1},{"name":"B","amount":2},{"name":"C","amount":3}]}'
+        if wrapped
+        else b'[{"name":"A","amount":1},{"name":"B","amount":2},{"name":"C","amount":3}]'
+    )
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={
+            "file": (
+                io.BytesIO(payload),
+                "wrapped.json" if wrapped else "records.json",
+            )
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 201, response.get_json()
+    dataset = response.get_json()["dataset"]
+    assert dataset["extension"] == "json"
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("JSON page endpoints must not load the full DataFrame.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    preview = client.get(
+        f"/api/v1/datasets/{dataset['id']}/preview?offset=1&limit=1"
+    )
+    assert preview.status_code == 200, preview.get_json()
+    records = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?offset=1&limit=1"
+    )
+    assert records.status_code == 200, records.get_json()
+    assert records.get_json()["rows"] == preview.get_json()["rows"]
+    assert records.get_json()["total_rows"] == 3

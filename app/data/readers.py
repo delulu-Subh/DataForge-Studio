@@ -1327,6 +1327,106 @@ class _JSONStreamReader:
                 return records
             raise DatasetReadError("Invalid JSON array: expected ',' or ']' after a record.")
 
+    def iter_page_records(
+        self,
+        max_rows: int | None,
+        max_columns: int | None,
+        max_total_cells: int | None,
+        seen_columns: set[str],
+    ):
+        """Yield records from a top-level array or object data array with limits."""
+        first = self.peek()
+        if first == "[":
+            yield from self._iter_page_array(
+                max_rows, max_columns, max_total_cells, seen_columns
+            )
+            if self.peek():
+                raise DatasetReadError("Unexpected content after the JSON document.")
+            return
+        if first != "{":
+            raise DatasetReadError(
+                "Row-limited JSON must be a top-level array or an object containing a 'data' array."
+            )
+
+        self.consume("{")
+        data_seen = False
+        while self.peek() != "}":
+            key = self.decode_value()
+            if not isinstance(key, str):
+                raise DatasetReadError("Invalid JSON object: property names must be strings.")
+            self.consume(":")
+            if key == "data" and self.peek() == "[":
+                if data_seen:
+                    raise DatasetPageUnsupported(
+                        "Duplicate top-level JSON 'data' arrays require the legacy reader."
+                    )
+                data_seen = True
+                yield from self._iter_page_array(
+                    max_rows, max_columns, max_total_cells, seen_columns
+                )
+            else:
+                self.decode_value()
+            separator = self.peek()
+            if separator == ",":
+                self.consume(",")
+                continue
+            if separator == "}":
+                break
+            raise DatasetReadError("Invalid JSON object: expected ',' or '}'.")
+        self.consume("}")
+        if not data_seen:
+            raise DatasetReadError(
+                "Row-limited JSON objects must contain a top-level 'data' array. "
+                "Convert this document to JSON Lines or a record array."
+            )
+        if self.peek():
+            raise DatasetReadError("Unexpected content after the JSON document.")
+
+    def _iter_page_array(
+        self,
+        max_rows: int | None,
+        max_columns: int | None,
+        max_total_cells: int | None,
+        seen_columns: set[str],
+    ):
+        self.consume("[")
+        rows = 0
+        total_cells = 0
+        if self.peek() == "]":
+            self.consume("]")
+            return
+        while True:
+            record = self.decode_value()
+            record_columns, record_cells = _json_record_dimensions(record)
+            seen_columns.update(record_columns)
+            total_cells += record_cells
+            rows += 1
+            if max_columns is not None and len(seen_columns) > max_columns:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                )
+            if max_total_cells is not None and total_cells > max_total_cells:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                )
+            if max_total_cells is not None and rows * len(seen_columns) > max_total_cells:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                )
+            if max_rows is not None and rows > max_rows:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                )
+            yield record
+            separator = self.peek()
+            if separator == ",":
+                self.consume(",")
+                continue
+            if separator == "]":
+                self.consume("]")
+                return
+            raise DatasetReadError("Invalid JSON array: expected ',' or ']' after a record.")
+
     def read_records(
         self, max_rows: int, max_columns: int | None, max_total_cells: int | None
     ) -> list[Any]:
@@ -1401,6 +1501,121 @@ def _read_json_bounded(
         )
     return frame
 
+
+
+
+def read_json_page(
+    path: str | Path,
+    *,
+    offset: int,
+    limit: int,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+    max_record_bytes: int,
+    columns: list[str],
+    dtype_map: dict[str, str] | None = None,
+    datetime_dtypes: dict[str, str] | None = None,
+) -> tuple[pd.DataFrame, int]:
+    """Read a page from a JSON record array or top-level data array."""
+    if isinstance(offset, bool) or int(offset) < 0:
+        raise DatasetReadError("Page offset must be a non-negative integer.")
+    page_offset = int(offset)
+    page_limit = _check_limit(limit, "page-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    record_limit = _check_limit(max_record_bytes, "record-size")
+    if not isinstance(columns, list) or any(not isinstance(name, str) for name in columns):
+        raise DatasetReadError("JSON page columns must be a list of names.")
+
+    source = Path(path)
+    try:
+        before = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect JSON file: {exc}") from exc
+    if file_limit is not None and before.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    original_signature = (
+        int(before.st_dev), int(before.st_ino), int(before.st_size),
+        int(before.st_mtime_ns), int(before.st_ctime_ns),
+    )
+
+    reader = _JSONStreamReader(
+        source,
+        chunk_size=min(65_536, (record_limit or 8_388_608) + 1),
+        max_record_chars=record_limit or 8_388_608,
+    )
+    seen_columns: set[str] = set()
+    page_records: list[Any] = []
+    total_rows = 0
+    page_end = page_offset + page_limit
+    try:
+        for record in reader.iter_page_records(
+            row_limit, column_limit, cell_limit, seen_columns
+        ):
+            if page_offset <= total_rows < page_end:
+                page_records.append(record)
+            total_rows += 1
+    finally:
+        reader.close()
+
+    if total_rows == 0:
+        raise DatasetReadError("The file does not contain any data records.")
+    if seen_columns and not seen_columns.issubset(set(columns)):
+        raise DatasetPageUnsupported(
+            "The JSON document contains columns that differ from the upload-time profile."
+        )
+
+    try:
+        frame = pd.json_normalize(page_records)
+        if len(frame.columns) > len(columns):
+            raise DatasetPageUnsupported(
+                "The JSON page normalized to more columns than the upload-time profile."
+            )
+        frame = frame.reindex(columns=columns)
+        for column, dtype in (dtype_map or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                frame[column] = frame[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for JSON column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(frame[column], errors="coerce", utc=True)
+                    frame[column] = values.dt.tz_convert(timezone)
+                else:
+                    frame[column] = pd.to_datetime(frame[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for JSON column '{column}'."
+                ) from exc
+    except DatasetPageUnsupported:
+        raise
+    except (ValueError, TypeError) as exc:
+        raise DatasetReadError(f"Could not normalize a bounded JSON page: {exc}") from exc
+
+    after = source.stat()
+    current_signature = (
+        int(after.st_dev), int(after.st_ino), int(after.st_size),
+        int(after.st_mtime_ns), int(after.st_ctime_ns),
+    )
+    if current_signature != original_signature:
+        raise DatasetReadError(
+            "Dataset contents changed while the JSON page was being prepared."
+        )
+    return frame, total_rows
 
 def _bounded_arrow_table_to_frame(
     pa: Any,

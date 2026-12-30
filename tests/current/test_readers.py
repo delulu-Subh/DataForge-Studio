@@ -909,3 +909,81 @@ def test_jsonl_page_restores_object_dtype_when_page_rows_omit_a_global_field(tmp
     assert pd.isna(frame.iloc[0]["label"])
     assert str(frame["label"].dtype) == "object"
     assert frame["amount"].tolist() == [3]
+
+
+
+def test_json_array_page_returns_requested_nested_records_and_exact_total(tmp_path):
+    from app.data.readers import read_json_page
+
+    path = tmp_path / "records.json"
+    path.write_text(
+        '[{"customer":{"name":"A"},"amount":10},'
+        '{"customer":{"name":"B"},"amount":20},'
+        '{"customer":{"name":"C"},"amount":30},'
+        '{"customer":{"name":"D"},"amount":40}]',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_json_page(
+        path,
+        offset=1,
+        limit=2,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        max_record_bytes=2_000,
+        columns=["customer.name", "amount"],
+        dtype_map={"customer.name": "object", "amount": "int64"},
+    )
+    assert total_rows == 4
+    assert frame["customer.name"].tolist() == ["B", "C"]
+    assert frame["amount"].tolist() == [20, 30]
+
+
+def test_json_data_array_page_preserves_metadata_and_requested_records(tmp_path):
+    from app.data.readers import read_json_page
+
+    path = tmp_path / "wrapped-records.json"
+    path.write_text(
+        '{"metadata":{"source":"demo"},"data":['
+        '{"name":"A","value":1},{"name":"B","value":2},'
+        '{"name":"C","value":3}]}',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_json_page(
+        path,
+        offset=2,
+        limit=5,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        max_record_bytes=2_000,
+        columns=["name", "value"],
+        dtype_map={"name": "object", "value": "int64"},
+    )
+    assert total_rows == 3
+    assert frame.to_dict(orient="records") == [{"name": "C", "value": 3}]
+
+
+def test_json_page_declines_duplicate_data_arrays_to_legacy_reader(tmp_path):
+    from app.data.readers import DatasetPageUnsupported, read_json_page
+
+    path = tmp_path / "duplicate-data.json"
+    path.write_text(
+        '{"data":[{"value":1}],"data":[{"value":2}]}',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetPageUnsupported, match="Duplicate top-level JSON"):
+        read_json_page(
+            path,
+            offset=0,
+            limit=1,
+            max_rows=10,
+            max_columns=5,
+            max_total_cells=50,
+            max_file_bytes=10_000,
+            max_record_bytes=2_000,
+            columns=["value"],
+            dtype_map={"value": "int64"},
+        )
