@@ -129,31 +129,7 @@ finally {
             throw "SQLite files were found but no Python interpreter is available for PRAGMA quick_check."
         }
 
-        $integrityCode = @'
-import sqlite3
-import sys
-from pathlib import Path
-
-failed = False
-for database_path in sys.argv[1:]:
-    try:
-        uri = Path(database_path).resolve().as_uri() + "?mode=ro"
-        connection = sqlite3.connect(uri, uri=True, timeout=10)
-        try:
-            result = connection.execute("PRAGMA quick_check").fetchall()
-        finally:
-            connection.close()
-        if len(result) != 1 or result[0][0] != "ok":
-            failed = True
-            print(f"FAIL: {database_path}: {result!r}")
-        else:
-            print(f"OK: {database_path}")
-    except Exception as exc:
-        failed = True
-        print(f"FAIL: {database_path}: {exc}")
-sys.exit(1 if failed else 0)
-'@
-        $databaseArguments = @($sqliteFiles | ForEach-Object { $_.FullName })
+        $integrityCode = 'import sqlite3,sys; from pathlib import Path; exec("for p in sys.argv[1:]:\\n c=sqlite3.connect(Path(p).resolve().as_uri()+\"?mode=ro\",uri=True)\\n try:\\n  r=c.execute(\"PRAGMA quick_check\").fetchall()\\n  print(\"OK\" if r==[(\"ok\",)] else \"FAIL\",p,r)\\n  if r!=[(\"ok\",)]: sys.exit(1)\\n finally:\\n  c.close()")'        $databaseArguments = @($sqliteFiles | ForEach-Object { $_.FullName })
         & $pythonPath -c $integrityCode @databaseArguments
         if ($LASTEXITCODE -ne 0) {
             throw "A staged SQLite database failed PRAGMA quick_check. No backup archive was published."
