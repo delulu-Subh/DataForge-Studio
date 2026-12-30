@@ -68,6 +68,21 @@ services:
       - key: DATAFORGE_MAX_TOTAL_CELLS
         value: "1000000"
 
+      - key: DATAFORGE_MAX_FIELD_CHARS
+        value: "1048576"
+
+      - key: DATAFORGE_MAX_RECORD_BYTES
+        value: "8388608"
+
+      - key: DATAFORGE_MAX_ARCHIVE_ENTRIES
+        value: "10000"
+
+      - key: DATAFORGE_MAX_EXPANDED_BYTES
+        value: "268435456"
+
+      - key: DATAFORGE_MAX_COMPRESSION_RATIO
+        value: "1000"
+
       - key: DATAFORGE_PUBLIC_GUEST_CREATIONS_PER_HOUR
         value: "30"
 
