@@ -1131,6 +1131,67 @@ def dataset_records(dataset_id):
                     "limit": limit,
                 })
 
+        elif not sort_by and _can_stream_explorer_filters(dataset, requested_filters):
+            try:
+                offset = max(0, int(request.args.get("offset", 0)))
+            except (TypeError, ValueError):
+                offset = 0
+            try:
+                limit = min(200, max(1, int(request.args.get("limit", 50))))
+            except (TypeError, ValueError):
+                limit = 50
+            schema_columns = [
+                str(column.get("name"))
+                for column in dataset.get("profile", {}).get("columns", [])
+                if column.get("name") is not None
+            ]
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    visible_columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+                if (
+                    not isinstance(visible_columns, list)
+                    or not visible_columns
+                    or any(column not in schema_columns for column in visible_columns)
+                ):
+                    return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+            else:
+                visible_columns = schema_columns
+            try:
+                page_frame, total_rows = _read_dataset_ipc_page(
+                    dataset,
+                    offset=offset,
+                    limit=limit,
+                    transform=lambda frame: _filter_explorer_chunk(
+                        frame, query, requested_filters
+                    ),
+                )
+            except DatasetPageUnsupported:
+                pass
+            except DatasetReadError as exc:
+                return jsonify({"error":"read_failed","message":str(exc)}),422
+            except Exception as exc:
+                from .analysis.engine import AnalysisError
+                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
+                current_app.logger.exception("Bounded Arrow Data Explorer filter failed")
+                return jsonify({"error":"explorer_failed","message":str(exc)}),422
+            else:
+                page_frame = page_frame.reindex(columns=visible_columns)
+                records = [
+                    {str(key): _safe_cell(value) for key, value in row.items()}
+                    for row in page_frame.to_dict(orient="records")
+                ]
+                return jsonify({
+                    "columns": list(page_frame.columns),
+                    "rows": records,
+                    "total_rows": total_rows,
+                    "offset": offset,
+                    "limit": limit,
+                })
+
     if dataset["extension"].lower() == "parquet":
         query = request.args.get("q", "").strip()[:250]
         try:
