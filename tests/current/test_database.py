@@ -561,3 +561,37 @@ def test_pending_analysis_job_reserves_anonymous_report_quota(tmp_path):
             "created_at": "now", "updated_at": "now",
         }, max_active_jobs=3, max_analysis_runs=1)
     assert repo.get_job("job2") is None
+
+
+def test_service_wide_storage_quota_spans_multiple_guest_workspaces(tmp_path):
+    database = tmp_path / "global-storage-quota.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("guest_a", "guest-a@example.invalid", "now"),
+        )
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("guest_b", "guest-b@example.invalid", "now"),
+        )
+
+    def record(dataset_id, owner_id, size):
+        return {
+            "id": dataset_id, "owner_id": owner_id,
+            "filename": f"{dataset_id}.csv", "stored_name": f"{dataset_id}.csv",
+            "extension": "csv", "file_size": size, "sha256": "hash",
+            "row_count": 1, "column_count": 1, "created_at": "now",
+            "profile": {},
+        }
+
+    Repository(database, owner_id="guest_a").create_dataset(
+        record("d1", "guest_a", 60), max_total_storage_bytes=100
+    )
+    with pytest.raises(WorkspaceQuotaExceeded, match="service-wide"):
+        Repository(database, owner_id="guest_b").create_dataset(
+            record("d2", "guest_b", 50), max_total_storage_bytes=100
+        )
+    assert Repository(database, owner_id="guest_b").get_dataset("d2") is None
