@@ -1289,3 +1289,42 @@ def test_json_filtered_page_uses_matching_row_offset_and_counts_all_matches(tmp_
     )
     assert total_rows == 3
     assert frame["amount"].tolist() == [30, 50]
+
+def test_iter_excel_frames_reads_bounded_batches_and_restores_profile_types(tmp_path):
+    from openpyxl import Workbook
+    from app.data.readers import iter_excel_frames
+
+    path = tmp_path / "bounded.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["customer", "amount", "when"])
+    sheet.append(["A", 10, "2026-12-01"])
+    sheet.append(["B", 20, "2026-12-02"])
+    sheet.append(["C", 30, "2026-12-03"])
+    workbook.save(path)
+    workbook.close()
+
+    batches = list(iter_excel_frames(
+        path,
+        "xlsx",
+        max_rows=10,
+        max_columns=3,
+        max_total_cells=30,
+        max_file_bytes=1_000_000,
+        max_archive_entries=1_000,
+        max_expanded_bytes=10_000_000,
+        max_compression_ratio=1_000,
+        columns=["customer", "amount", "when"],
+        dtype_map={"amount": "int64"},
+        datetime_dtypes={"when": "datetime64[ns]"},
+        chunk_size=2,
+    ))
+    assert [len(batch) for batch in batches] == [2, 1]
+    frame = pd.concat(batches, ignore_index=True)
+    assert frame["customer"].tolist() == ["A", "B", "C"]
+    assert frame["amount"].tolist() == [10, 20, 30]
+    assert str(frame["amount"].dtype) == "int64"
+    assert str(frame["when"].dtype) == "datetime64[ns]"
+    assert frame["when"].dt.strftime("%Y-%m-%d").tolist() == [
+        "2026-12-01", "2026-12-02", "2026-12-03"
+    ]
