@@ -880,3 +880,32 @@ def test_jsonl_page_preflights_row_limits_before_pandas_chunks(tmp_path, monkeyp
             max_record_bytes=1_000,
             columns=["value"],
         )
+
+
+
+def test_jsonl_page_restores_object_dtype_when_page_rows_omit_a_global_field(tmp_path):
+    from app.data.readers import read_jsonl_page
+
+    path = tmp_path / "sparse-field.jsonl"
+    path.write_text(
+        '{"label":"alpha","amount":1}\n'
+        '{"label":2,"amount":2}\n'
+        '{"amount":3}\n',
+        encoding="utf-8",
+    )
+    frame, total_rows = read_jsonl_page(
+        path,
+        offset=2,
+        limit=1,
+        max_rows=10,
+        max_columns=5,
+        max_total_cells=50,
+        max_file_bytes=10_000,
+        max_record_bytes=1_000,
+        columns=["label", "amount"],
+        dtype_map={"label": "object", "amount": "int64"},
+    )
+    assert total_rows == 3
+    assert pd.isna(frame.iloc[0]["label"])
+    assert str(frame["label"].dtype) == "object"
+    assert frame["amount"].tolist() == [3]

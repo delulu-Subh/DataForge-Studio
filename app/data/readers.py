@@ -1587,6 +1587,15 @@ def read_jsonl_page(
                 slice_end = min(chunk_rows, page_end - row_cursor)
                 if slice_end > slice_start:
                     selected = chunk.iloc[slice_start:slice_end].reindex(columns=columns).copy()
+                    for column, dtype in (dtype_map or {}).items():
+                        if column not in selected.columns:
+                            continue
+                        try:
+                            selected[column] = selected[column].astype(dtype)
+                        except (TypeError, ValueError) as exc:
+                            raise DatasetPageUnsupported(
+                                f"Could not preserve the upload-time dtype for JSON Lines column '{column}'."
+                            ) from exc
                     for column, dtype in (datetime_dtypes or {}).items():
                         if column not in selected.columns:
                             continue
