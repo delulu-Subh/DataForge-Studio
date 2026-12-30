@@ -1864,6 +1864,8 @@ def read_json_page(
         except DatasetPageUnsupported:
             raise
         except (ValueError, TypeError) as exc:
+            if exc.__class__.__name__ == "AnalysisError":
+                raise
             raise DatasetReadError(f"Could not normalize a bounded JSON page: {exc}") from exc
         result_rows = total_rows
     else:
@@ -1884,9 +1886,6 @@ def read_json_page(
             "Dataset contents changed while the JSON page was being prepared."
         )
     return frame, result_rows
-
-
-
 def _bounded_arrow_table_to_frame(
     pa: Any,
     schema: Any,
@@ -2137,9 +2136,6 @@ def read_jsonl_page(
             "Dataset contents changed while the JSON Lines page was being prepared."
         )
     return page_frame, (total_rows if transform is None else matched_rows)
-
-
-
 def _read_parquet(
     path: Path,
     max_rows: int | None,
