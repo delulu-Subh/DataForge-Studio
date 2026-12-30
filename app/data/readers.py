@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 import json
+import threading
+import zipfile
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -11,6 +13,135 @@ import pandas as pd
 
 class DatasetReadError(ValueError):
     """Raised when a dataset cannot be safely parsed or exceeds limits."""
+
+
+_CSV_FIELD_LIMIT_LOCK = threading.RLock()
+
+
+class _BoundedTextLines:
+    """Limit the physical-line and logical-record size consumed by csv.reader."""
+
+    def __init__(self, handle, max_record_bytes: int) -> None:
+        self._handle = handle
+        self._max_record_bytes = int(max_record_bytes)
+        self._record_bytes = 0
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        line = self._handle.readline(self._max_record_bytes + 1)
+        if line == "":
+            raise StopIteration
+        self._record_bytes += len(line.encode("utf-8"))
+        if self._record_bytes > self._max_record_bytes:
+            raise DatasetReadError(
+                f"CSV record exceeds the configured {self._max_record_bytes:,}-byte limit."
+            )
+        return line
+
+    def begin_record(self) -> None:
+        self._record_bytes = 0
+
+
+def _check_limit(value: int | None, name: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise DatasetReadError(f"The configured {name} limit must be a positive integer.")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise DatasetReadError(
+            f"The configured {name} limit must be a positive integer."
+        ) from exc
+    if parsed < 1:
+        raise DatasetReadError(f"The configured {name} limit must be a positive integer.")
+    return parsed
+
+
+def _preflight_csv(
+    path: Path,
+    delimiter: str | None,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_field_chars: int,
+    max_record_bytes: int,
+) -> None:
+    """Scan CSV structure before Pandas allocates a DataFrame."""
+    encodings = ("utf-8-sig", "utf-8", "cp1252", "latin-1")
+    last_error: Exception | None = None
+
+    for encoding in encodings:
+        try:
+            with path.open("r", encoding=encoding, newline="") as handle:
+                if delimiter:
+                    selected_delimiter = delimiter
+                else:
+                    sample = handle.read(65_536)
+                    handle.seek(0)
+                    try:
+                        selected_delimiter = csv.Sniffer().sniff(
+                            sample, delimiters=",\\t;|"
+                        ).delimiter
+                    except csv.Error:
+                        selected_delimiter = ","
+
+                with _CSV_FIELD_LIMIT_LOCK:
+                    previous_field_limit = csv.field_size_limit()
+                    csv.field_size_limit(max_field_chars)
+                    try:
+                        lines = _BoundedTextLines(handle, max_record_bytes)
+                        reader = csv.reader(lines, delimiter=selected_delimiter)
+                        try:
+                            header = next(reader)
+                        except StopIteration as exc:
+                            raise DatasetReadError("The CSV file is empty.") from exc
+                        if not header:
+                            raise DatasetReadError("The CSV file has no column headers.")
+                        if max_columns is not None and len(header) > max_columns:
+                            raise DatasetReadError(
+                                f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                            )
+
+                        rows = 0
+                        cells = 0
+                        while True:
+                            lines.begin_record()
+                            try:
+                                row = next(reader)
+                            except StopIteration:
+                                break
+                            rows += 1
+                            if max_rows is not None and rows > max_rows:
+                                raise DatasetReadError(
+                                    f"Dataset exceeds the configured limit of {max_rows:,} rows."
+                                )
+                            if len(row) > len(header):
+                                raise DatasetReadError(
+                                    "A CSV record contains more fields than the header."
+                                )
+                            if max_columns is not None and len(row) > max_columns:
+                                raise DatasetReadError(
+                                    f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                                )
+                            cells += len(row)
+                            if max_total_cells is not None and cells > max_total_cells:
+                                raise DatasetReadError(
+                                    f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                                )
+                    finally:
+                        csv.field_size_limit(previous_field_limit)
+            return
+        except UnicodeDecodeError as exc:
+            last_error = exc
+        except csv.Error as exc:
+            raise DatasetReadError(
+                f"CSV structure is invalid or a field exceeds the configured size limit: {exc}"
+            ) from exc
+
+    raise DatasetReadError(f"Could not decode delimited file during preflight: {last_error}")
 
 
 def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None) -> pd.DataFrame:
