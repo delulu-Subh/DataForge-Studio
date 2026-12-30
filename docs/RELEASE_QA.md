@@ -341,13 +341,24 @@ Added \`scripts/benchmark_explorer_sort.py\` to exercise \`read_csv_sorted_page\
 
 The benchmark is local and directional. It does not measure multiple simultaneous users, cloud-disk throughput, network behavior or production WSGI capacity. Numeric/boolean CSV sorted pages and exports use disk-backed SQLite indexes/spools. String-only object/string sort columns are also streamed after each chunk is verified to contain only strings; heterogeneous mixed-type object columns retain the full-frame fallback to preserve Pandas inference and ordering semantics. The temporary export spool also has a separate configurable hard cap (`DATAFORGE_MAX_SORTED_EXPORT_SPOOL_BYTES`, default 512 MiB) enforced by SQLite `max_page_count`; capacity failures are reported as export failures instead of being allowed to consume unbounded persistent-volume space. This local benchmark does not establish cloud temporary-disk capacity.
 
-## Data Explorer non-CSV filtered pagination — 2026-12-30
+## Data Explorer bounded non-CSV pagination, sorting and exports — 2026-12-30
 
-The bounded-reader coverage now includes JSON record arrays and wrapped top-level `data` arrays, JSON Lines/NDJSON, Parquet, Arrow IPC/Feather V2, and XLSX/XLSM. Search and the supported chunk-safe filters are applied while scanning bounded records/batches; the reader counts all matches and retains only the requested page. XLSX/XLSM uses openpyxl read-only row iteration and bounded batches, preserves upload-time dtype and datetime metadata, and skips fully blank worksheet rows consistently with the tabular reader behavior. Unsupported schema/dtype cases and filters whose comparison semantics depend on whole-column inference continue to fail closed to the established fallback path.
+The bounded Data Explorer readers now cover CSV/TSV/TXT, JSON record arrays and wrapped top-level `data` arrays, JSON Lines/NDJSON, Parquet, Arrow IPC/Feather V2, and XLSX/XLSM.
 
-Exact validation: GitHub Actions run [#301](https://github.com/delulu-Subh/DataForge-Studio/actions/runs/52764583809), commit `9aebff5bc6fcf9ec36d5e892f4d7ff61279e3223`, completed successfully with all seven jobs green. Each Python version (3.10, 3.11, 3.12 and 3.13) passed **360 tests**. Windows QA passed **360 tests**, including the new XLSX filtered-search/non-zero-offset pagination integration test. Security and Chromium browser/component/responsive audits passed.
+For JSON/JSONL, Parquet/IPC/Feather V2, and XLSX/XLSM, the Data Explorer now applies search and supported chunk-safe filters while reading bounded records or batches. It counts matching rows and retains only the requested page. Global sorted record pagination and sorted CSV export use bounded source batches, a capped normalized temporary CSV, and the disk-backed SQLite sort index. Filtered non-sorted CSV exports use bounded source batches and a separately capped temporary export spool. XLSX/XLSM uses openpyxl read-only worksheet passes and bounded batches; upload-time dtype and datetime metadata are restored, blank worksheet rows are handled consistently, and the source identity is verified after iteration. Parquet and Arrow readers cap batch materialization against row/cell limits before converting to Pandas. JSON iterators and the columnar/Excel iterators verify that the underlying source did not change during the scan.
 
-This is not complete non-CSV streaming. Global sorting and CSV export for JSON/JSONL, Parquet, Arrow IPC/Feather V2 and Excel still use the full-frame path. Legacy XLS retains the full-frame reader. Some mixed/object inference-dependent filters also retain the fallback.
+CSV/TSV/TXT retains its existing disk-backed global sort pagination and sorted/filtered streaming export path. Legacy XLS remains on the full-frame Data Explorer path. Nested or unsupported schema values, mixed/object comparisons that require whole-column inference, and any dtype/ordering cases that cannot be preserved exactly deliberately fail closed to the existing fallback rather than silently changing Pandas behavior.
+
+Sorted intermediates and streamed export files have a separate configurable hard cap, `DATAFORGE_MAX_SORTED_EXPORT_SPOOL_BYTES` (default 512 MiB). Export spools are created under the configured temporary directory and cleaned up when the response is consumed or closed. This bounds temporary disk use but does not establish the available capacity of a production volume.
+
+Exact validation: [GitHub Actions run #330](https://github.com/delulu-Subh/DataForge-Studio/actions/runs/52768953178), exact application-code head `dc0a1be6ca8759595090e72eb5ce8e9feb4e3e9f`, completed with all seven jobs green.
+- Python 3.10, 3.11, 3.12 and 3.13: **376 tests passed on each version**.
+- Windows QA: passed, including the end-to-end backup/restore and mocked encrypted off-site transfer checks, deterministic 250-case parser mutation campaign, parser/upload benchmarks, SQLite integrity checks, and the Data Explorer integration tests.
+- Dependency audit and high-severity Bandit scan: passed. The documented Pillow CVE exception is unchanged.
+- Chromium browser/component/responsive audit: passed.
+- Immutable source-release build and audit: passed.
+
+Earlier failing workflow runs #324–#327 caught a misplaced route block and its indentation issue; the fixes are included in the validated head. The final run #330 validates the corrected export route and complete branch head.
 
 ## Remaining production acceptance gates
 
