@@ -38,6 +38,7 @@ The controls are configurable through environment variables:
 - `DATAFORGE_MAX_TOTAL_CELLS`
 - `DATAFORGE_MAX_FIELD_CHARS`
 - `DATAFORGE_MAX_RECORD_BYTES`
+- `DATAFORGE_MAX_SORTED_EXPORT_SPOOL_BYTES` (Data Explorer temporary CSV and SQLite sort/export spool ceiling; default 512 MiB)
 - `DATAFORGE_MAX_ARCHIVE_ENTRIES`
 - `DATAFORGE_MAX_EXPANDED_BYTES`
 - `DATAFORGE_MAX_COMPRESSION_RATIO`
