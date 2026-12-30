@@ -96,6 +96,10 @@ def run_benchmark(
         raise FileNotFoundError(source)
     if expected_rows < 1 or expected_columns < 1:
         raise ValueError("Expected rows and columns must be positive.")
+    if expected_rows > 250_000:
+        raise ValueError("Expected rows must not exceed 250,000.")
+    if expected_columns > 100:
+        raise ValueError("Expected columns must not exceed 100.")
     if not 1 <= concurrency <= 16:
         raise ValueError("Concurrency must be between 1 and 16.")
     if not 1 <= iterations <= 20:
@@ -228,9 +232,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.input:
             source = args.input.expanduser().resolve()
+            if source.suffix.lower() != ".csv":
+                raise SystemExit("--input must point to a .csv file.")
             # For custom fixtures the caller supplies dimensions explicitly.
         elif args.keep_fixture:
             source = Path.cwd() / "dataforge-parser-benchmark.csv"
+            if source.exists():
+                raise SystemExit(
+                    f"Refusing to overwrite existing fixture: {source}. "
+                    "Choose another directory or move the file yourself."
+                )
             generate_csv(source, rows=args.rows, columns=args.columns)
         else:
             temporary = tempfile.TemporaryDirectory(prefix="dataforge-parser-bench-")
