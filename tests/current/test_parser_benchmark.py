@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.benchmark_upload_pipeline import (
+from scripts.benchmark_csv_parser import (
     generate_csv,
     run_benchmark,
 )
