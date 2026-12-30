@@ -64,6 +64,7 @@ REQUIRED_FILES = (
     "docs/RENDER_DEPLOYMENT.md",
     "scripts/run_qa_windows.ps1",
     "scripts/test_backup_integrity.ps1",
+    "scripts/test_backup_restore_workflow.ps1",
     "scripts/expire_guest_workspaces.py",
     "scripts/run_security_audit.ps1",
     "scripts/visual_audit.py",
