@@ -126,9 +126,14 @@ class JobManager:
         # The SQLite transaction counts and inserts the queued row under an
         # IMMEDIATE write lock. The queued row is the durable capacity
         # reservation and is visible to other app processes before dispatch.
+        public_quotas = str(self.app.config.get("ACCESS_MODE", "local")).lower() == "public"
         self.repository.create_job(
             job,
             max_active_jobs=self.app.config["MAX_ACTIVE_JOBS"],
+            max_analysis_runs=(
+                self.app.config.get("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
+                if public_quotas else None
+            ),
         )
         try:
             self.executor.submit(self._execute_analysis, job_id, dataset_id, config)
