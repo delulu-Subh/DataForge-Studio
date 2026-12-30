@@ -45,3 +45,16 @@ ephemeral machine or a separate service with a different local disk.
 The Render blueprint sets `DATAFORGE_GUEST_RETENTION_DAYS=30`, but this is
 the retention policy value, not a configured scheduler. A daily maintenance
 schedule must be provisioned and verified separately.
+
+
+## Read-only maintenance report
+
+Before or after a retention sweep, inspect the cleanup backlog and storage pressure:
+
+~~~powershell
+python scripts/dataforge_maintenance_report.py --json --check
+~~~
+
+This report does not mutate the database or filesystem. It reports inactive guest candidates, pending cleanup age/failures, queued/running/failed jobs, SQLite quick-check, storage footprint and disk capacity. Threshold overrides and exit-code behavior are documented in [Maintenance Monitoring](MAINTENANCE_MONITORING.md).
+
+The report and expiry command must execute against the same mounted instance path as the web service. They do not establish a schedule; the deployment operator remains responsible for scheduling and alert delivery in the persistent-storage context.
