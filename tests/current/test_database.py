@@ -390,3 +390,113 @@ def test_pending_file_cleanup_removes_only_files_under_configured_roots(tmp_path
         assert connection.execute(
             "SELECT COUNT(*) FROM pending_file_cleanup"
         ).fetchone()[0] == 0
+
+
+def test_inactive_guest_expiry_queues_upload_and_report_cleanup(tmp_path):
+    from datetime import datetime, timezone
+    from app.maintenance import enqueue_inactive_public_guest_cleanup
+    from app.database import connect
+
+    database = tmp_path / "guest-retention.sqlite3"
+    init_db(database)
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    guest_id = "guest_" + "e" * 32
+    run_id = "f" * 32
+
+    with connect(database) as connection:
+        connection.execute(
+            """INSERT INTO users(id,email,auth_provider,role,created_at,last_seen_at)
+               VALUES(?,?,'anonymous','member',?,?)""",
+            (guest_id, "old-guest@example.invalid", "2026-10-01T00:00:00+00:00",
+             "2026-10-01T00:00:00+00:00"),
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                row_count,column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("d1", guest_id, "data.csv", "d1.csv", "csv", 1, "hash",
+             1, 1, "2026-10-01T00:00:00+00:00", "{}"),
+        )
+        connection.execute(
+            """INSERT INTO analysis_runs
+               (id,dataset_id,owner_id,analysis_mode,config_json,result_json,created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (run_id, "d1", guest_id, "automatic", "{}", "{}",
+             "2026-10-01T00:00:00+00:00"),
+        )
+        connection.execute(
+            """INSERT INTO reports
+               (id,run_id,dataset_id,owner_id,title,created_at)
+               VALUES(?,?,?,?,?,?)""",
+            (run_id, run_id, "d1", guest_id, "Old report",
+             "2026-10-01T00:00:00+00:00"),
+        )
+
+    result = enqueue_inactive_public_guest_cleanup(
+        database, retention_days=30, now=now
+    )
+    assert result == {
+        "expired_workspaces": 1,
+        "deferred_active_workspaces": 0,
+        "cleanup_items_queued": 3,
+    }
+    with connect(database) as connection:
+        assert connection.execute(
+            "SELECT id FROM users WHERE id=?", (guest_id,)
+        ).fetchone() is None
+        queued = connection.execute(
+            "SELECT path_key,relative_path FROM pending_file_cleanup"
+        ).fetchall()
+    assert {(row["path_key"], row["relative_path"]) for row in queued} == {
+        ("uploads", "d1.csv"),
+        ("reports", run_id),
+        ("runs", run_id + ".json"),
+    }
+
+
+def test_inactive_guest_with_running_job_is_cancelled_then_deferred(tmp_path):
+    from datetime import datetime, timezone
+    from app.maintenance import enqueue_inactive_public_guest_cleanup
+    from app.database import connect
+
+    database = tmp_path / "guest-retention-active.sqlite3"
+    init_db(database)
+    now = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    guest_id = "guest_" + "9" * 32
+
+    with connect(database) as connection:
+        connection.execute(
+            """INSERT INTO users(id,email,auth_provider,role,created_at,last_seen_at)
+               VALUES(?,?,'anonymous','member',?,?)""",
+            (guest_id, "active-old-guest@example.invalid",
+             "2026-10-01T00:00:00+00:00", "2026-10-01T00:00:00+00:00"),
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                row_count,column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("d1", guest_id, "data.csv", "d1.csv", "csv", 1, "hash",
+             1, 1, "2026-10-01T00:00:00+00:00", "{}"),
+        )
+        connection.execute(
+            """INSERT INTO jobs
+               (id,dataset_id,owner_id,status,config_json,created_at,updated_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            ("job1", "d1", guest_id, "running", "{}", "now", "now"),
+        )
+
+    result = enqueue_inactive_public_guest_cleanup(
+        database, retention_days=30, now=now
+    )
+    assert result == {
+        "expired_workspaces": 0,
+        "deferred_active_workspaces": 1,
+        "cleanup_items_queued": 0,
+    }
+    with connect(database) as connection:
+        job = connection.execute("SELECT cancel_requested FROM jobs WHERE id='job1'").fetchone()
+        guest = connection.execute("SELECT id FROM users WHERE id=?", (guest_id,)).fetchone()
+    assert job["cancel_requested"] == 1
+    assert guest is not None
