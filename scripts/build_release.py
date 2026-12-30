@@ -85,6 +85,7 @@ SCRIPT_FILES = (
     "test_backup_restore_workflow.ps1",
     "expire_guest_workspaces.py",
     "dataforge_maintenance_report.py",
+    "check_sqlite_integrity.py",
 )
 
 FORBIDDEN_ROOTS = {
