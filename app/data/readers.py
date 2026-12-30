@@ -1609,7 +1609,6 @@ def read_parquet_page(
 
         columns = int(metadata.num_columns)
         total_rows = int(metadata.num_rows)
-        schema_columns = int(getattr(schema, "num_fields", columns))
         if column_limit is not None and columns > column_limit:
             raise DatasetReadError(
                 f"Dataset exceeds the configured limit of {column_limit:,} columns."
@@ -1618,7 +1617,7 @@ def read_parquet_page(
             raise DatasetReadError(
                 f"Dataset exceeds the configured limit of {row_limit:,} rows."
             )
-        if cell_limit is not None and total_rows * schema_columns > cell_limit:
+        if cell_limit is not None and total_rows * columns > cell_limit:
             raise DatasetReadError(
                 f"Dataset exceeds the configured limit of {cell_limit:,} cells."
             )

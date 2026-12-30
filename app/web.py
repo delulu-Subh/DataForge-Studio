@@ -628,9 +628,10 @@ def dataset_preview(dataset_id):
         limit = 50
 
     path = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
+    preview_total_rows = int(dataset["row_count"])
     try:
         if dataset["extension"].lower() in {"csv", "tsv", "txt"}:
-            frame, _ = read_csv_page(
+            frame, preview_total_rows = read_csv_page(
                 path,
                 dataset["extension"],
                 offset=offset,
@@ -644,7 +645,7 @@ def dataset_preview(dataset_id):
                 dtype_map=_dataset_csv_dtype_map(dataset),
             )
         elif dataset["extension"].lower() == "parquet":
-            frame, _ = _read_dataset_parquet_page(
+            frame, preview_total_rows = _read_dataset_parquet_page(
                 dataset, offset=offset, limit=limit
             )
         else:
@@ -662,6 +663,7 @@ def dataset_preview(dataset_id):
                 max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
             )
             frame = full_frame.iloc[offset:offset + limit]
+            preview_total_rows = len(full_frame)
     except DatasetReadError as exc:
         return jsonify({"error": "read_failed", "message": str(exc)}), 422
     except Exception as exc:
@@ -675,7 +677,7 @@ def dataset_preview(dataset_id):
     return jsonify({
         "columns": list(frame.columns),
         "rows": records,
-        "total_rows": int(dataset["row_count"]),
+        "total_rows": int(preview_total_rows),
         "offset": offset,
         "limit": limit,
     })
