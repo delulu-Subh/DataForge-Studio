@@ -872,7 +872,7 @@ def test_json_records_search_and_supported_filters_use_bounded_page_reader(
     client = web_app.test_client()
     rows = [
         {"region": "East", "amount": 5},
-        {"region": "West", "amount": 20},
+        {"region": "East", "amount": 20},
         {"region": "East", "amount": 30},
         {"region": "North", "amount": 40},
     ]
