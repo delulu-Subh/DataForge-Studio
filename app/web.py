@@ -370,6 +370,14 @@ def _persist_uploaded_dataset(file):
                 "FROM datasets WHERE owner_id=?",
                 (owner_id,),
             ).fetchone()
+            global_storage_bytes = connection.execute(
+                "SELECT COALESCE(SUM(file_size),0) FROM datasets"
+            ).fetchone()[0]
+        if int(global_storage_bytes) + stat.st_size > int(
+            current_app.config.get("MAX_TOTAL_STORAGE_BYTES", 10 * 1024 * 1024 * 1024)
+        ):
+            path.unlink(missing_ok=True)
+            return None, "DataForge has reached its service-wide upload-storage limit.", 429
         if int(usage["dataset_count"]) >= int(current_app.config.get("MAX_DATASETS_PER_GUEST", 10)):
             path.unlink(missing_ok=True)
             return None, "This anonymous workspace has reached its dataset-count limit.", 429
@@ -415,6 +423,9 @@ def _persist_uploaded_dataset(file):
                 max_datasets=current_app.config.get("MAX_DATASETS_PER_GUEST", 10),
                 max_storage_bytes=current_app.config.get(
                     "MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024
+                ),
+                max_total_storage_bytes=current_app.config.get(
+                    "MAX_TOTAL_STORAGE_BYTES", 10 * 1024 * 1024 * 1024
                 ),
             )
         else:
