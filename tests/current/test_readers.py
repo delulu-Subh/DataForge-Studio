@@ -1328,3 +1328,62 @@ def test_iter_excel_frames_reads_bounded_batches_and_restores_profile_types(tmp_
     assert frame["when"].dt.strftime("%Y-%m-%d").tolist() == [
         "2026-12-01", "2026-12-02", "2026-12-03"
     ]
+
+def test_iter_columnar_frames_caps_arrow_batches_before_pandas_conversion(
+    tmp_path, monkeypatch
+):
+    import sys
+    import types
+    from app.data.readers import DatasetReadError, iter_columnar_frames
+
+    path = tmp_path / "bounded.arrow"
+    path.write_bytes(b"fake arrow")
+    observed = {"batch_size": None, "converted_rows": 0}
+
+    class FakeBatch:
+        def __init__(self, rows):
+            self.rows = rows
+            self.num_rows = len(rows)
+
+        def to_pandas(self):
+            observed["converted_rows"] += self.num_rows
+            return pd.DataFrame(self.rows, columns=["id", "amount"])
+
+    class FakeScanner:
+        def to_batches(self):
+            yield FakeBatch([[1, 10], [2, 20]])
+            yield FakeBatch([[3, 30], [4, 40]])
+
+    class FakeDataset:
+        schema = types.SimpleNamespace(
+            num_fields=2,
+            names=["id", "amount"],
+        )
+
+        def scanner(self, batch_size):
+            observed["batch_size"] = batch_size
+            return FakeScanner()
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pa.ArrowInvalid = type("ArrowInvalid", (Exception,), {})
+    fake_pa.ArrowTypeError = type("ArrowTypeError", (Exception,), {})
+    fake_ds = types.ModuleType("pyarrow.dataset")
+    fake_ds.dataset = lambda source, format: FakeDataset()
+    fake_pa.dataset = fake_ds
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.dataset", fake_ds)
+
+    with pytest.raises(DatasetReadError, match="exceeds the configured limit of 2 rows"):
+        list(iter_columnar_frames(
+            path,
+            "arrow",
+            max_rows=2,
+            max_columns=2,
+            max_total_cells=4,
+            max_file_bytes=1_000_000,
+            max_expanded_bytes=10_000_000,
+            columns=["id", "amount"],
+            chunk_size=2_000,
+        ))
+    assert observed["batch_size"] == 3
+    assert observed["converted_rows"] == 2
