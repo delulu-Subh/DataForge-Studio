@@ -62,6 +62,27 @@ services:
       - key: DATAFORGE_MAX_ROWS
         value: "100000"
 
+      - key: DATAFORGE_MAX_COLUMNS
+        value: "200"
+
+      - key: DATAFORGE_MAX_TOTAL_CELLS
+        value: "1000000"
+
+      - key: DATAFORGE_PUBLIC_GUEST_CREATIONS_PER_HOUR
+        value: "30"
+
+      - key: DATAFORGE_PUBLIC_API_REQUESTS_PER_MINUTE
+        value: "240"
+
+      - key: DATAFORGE_MAX_DATASETS_PER_GUEST
+        value: "10"
+
+      - key: DATAFORGE_MAX_STORAGE_BYTES_PER_GUEST
+        value: "104857600"
+
+      - key: DATAFORGE_MAX_ANALYSIS_RUNS_PER_GUEST
+        value: "30"
+
       - key: DATAFORGE_MAX_ACTIVE_JOBS
         value: "1"
 
