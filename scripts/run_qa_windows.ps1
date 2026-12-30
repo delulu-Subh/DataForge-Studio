@@ -106,6 +106,12 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
     Write-Host "Running PowerShell restore-archive path validation tests..." -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "scripts\test_restore_archive_validation.ps1")
 
+    Write-Host "Running backup integrity regression tests..." -ForegroundColor Cyan
+    & (Join-Path $ProjectRoot "scripts\test_backup_integrity.ps1")
+    if ($LASTEXITCODE -ne 0) {
+        throw "Backup integrity regression tests failed."
+    }
+
     Write-Host "Running complete pytest suite..." -ForegroundColor Cyan
     & $QaPython -m compileall -q app run.py scripts
     if ($LASTEXITCODE -ne 0) {
