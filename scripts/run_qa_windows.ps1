@@ -136,6 +136,12 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
         throw "The bounded parser benchmark failed."
     }
 
+    Write-Host "Running isolated concurrent multipart upload benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_upload_api.py --rows 1000 --columns 6 --concurrency 2 --iterations 1 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The isolated multipart upload benchmark failed."
+    }
+
     & $QaPython -m pytest -q
     if ($LASTEXITCODE -ne 0) {
         throw "The complete pytest suite failed. Review the test output above."
