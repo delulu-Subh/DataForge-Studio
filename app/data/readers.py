@@ -1786,7 +1786,7 @@ def read_excel_page(
         raise DatasetReadError(
             "Dataset contents changed while the Excel page was being prepared."
         )
-    return frame, last_nonempty_row
+    return frame, (matched_rows if transform is not None else last_nonempty_row)
 
 def read_json_page(
     path: str | Path,
