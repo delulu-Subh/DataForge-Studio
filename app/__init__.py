@@ -58,6 +58,11 @@ def _validate_runtime_configuration(app: Flask) -> None:
     # configuration mappings rather than importing the Config class.
     app.config.setdefault("MAX_COLUMNS", 500)
     app.config.setdefault("MAX_TOTAL_CELLS", 5_000_000)
+    app.config.setdefault("MAX_FIELD_CHARS", 1_048_576)
+    app.config.setdefault("MAX_RECORD_BYTES", 8_388_608)
+    app.config.setdefault("MAX_ARCHIVE_ENTRIES", 10_000)
+    app.config.setdefault("MAX_EXPANDED_BYTES", 268_435_456)
+    app.config.setdefault("MAX_COMPRESSION_RATIO", 1_000)
     app.config.setdefault("PUBLIC_GUEST_CREATIONS_PER_HOUR", 30)
     app.config.setdefault("PUBLIC_API_REQUESTS_PER_MINUTE", 240)
     app.config.setdefault("MAX_DATASETS_PER_GUEST", 10)
@@ -168,6 +173,11 @@ def _validate_runtime_configuration(app: Flask) -> None:
         "MAX_DATASETS_PER_GUEST",
         "MAX_STORAGE_BYTES_PER_GUEST",
         "MAX_TOTAL_STORAGE_BYTES",
+        "MAX_FIELD_CHARS",
+        "MAX_RECORD_BYTES",
+        "MAX_ARCHIVE_ENTRIES",
+        "MAX_EXPANDED_BYTES",
+        "MAX_COMPRESSION_RATIO",
         "MAX_ANALYSIS_RUNS_PER_GUEST",
         "MAX_TOTAL_ANALYSIS_RUNS",
         "GUEST_RETENTION_DAYS",
