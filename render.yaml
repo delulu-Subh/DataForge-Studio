@@ -83,6 +83,9 @@ services:
       - key: DATAFORGE_MAX_ANALYSIS_RUNS_PER_GUEST
         value: "30"
 
+      - key: DATAFORGE_GUEST_RETENTION_DAYS
+        value: "30"
+
       - key: DATAFORGE_MAX_ACTIVE_JOBS
         value: "1"
 
