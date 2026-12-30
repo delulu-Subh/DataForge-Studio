@@ -25,7 +25,9 @@ from flask import (
 )
 
 from .database import (
+    PublicApiRateLimitError,
     PublicGuestRateLimitError,
+    check_public_api_rate_limit,
     connect,
     get_user_by_id,
     ensure_public_guest,
@@ -232,6 +234,23 @@ def init_security(app: Any) -> None:
             # Public means no login prompt, not a shared workspace. A random
             # identity is stored in Flask's signed, secure session cookie and
             # every repository request is scoped to that visitor's owner ID.
+            if request.path.startswith("/api/"):
+                try:
+                    check_public_api_rate_limit(
+                        current_app.config["DATABASE_PATH"],
+                        remote_addr=request.remote_addr,
+                        max_requests_per_minute=current_app.config.get(
+                            "PUBLIC_API_REQUESTS_PER_MINUTE", 240
+                        ),
+                    )
+                except PublicApiRateLimitError:
+                    response = jsonify({
+                        "error": "public_api_rate_limited",
+                        "message": "This network has exceeded the public API request budget. Retry shortly.",
+                    })
+                    response.headers["Retry-After"] = "60"
+                    return response, 429
+
             guest_user_id = session.get("_dataforge_guest_user_id")
             guest_token = (
                 guest_user_id.removeprefix("guest_")
