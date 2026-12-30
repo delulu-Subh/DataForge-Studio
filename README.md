@@ -195,6 +195,7 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_ACCESS_MODE` (`local`, `basic`, `accounts` or `public`)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
+- `DATAFORGE_MAINTENANCE_WORKER_ENABLED`, `DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS`, `DATAFORGE_MAINTENANCE_INTERVAL_SECONDS` and `DATAFORGE_MAINTENANCE_BATCH_LIMIT` for the optional in-process guest-retention timer (production/public/persistent-storage only; keep disabled for local installs)
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`
 - `DATAFORGE_COOKIE_SECURE`
