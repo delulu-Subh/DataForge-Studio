@@ -334,10 +334,32 @@ def export_result_csv(result, kind):
 
 
 
-def export_frame_csv(frame):
+def iter_frame_csv(frame, *, flush_bytes=65_536):
+    """Yield UTF-8-SIG CSV chunks without holding a second full export in memory."""
+    if isinstance(flush_bytes, bool) or int(flush_bytes) < 1:
+        raise ValueError("flush_bytes must be a positive integer.")
+
     output = io.StringIO(newline="")
     writer = csv.writer(output)
+    yield b"\\xef\\xbb\\xbf"
+
     writer.writerow([_csv_safe(column) for column in frame.columns])
+    yield output.getvalue().encode("utf-8")
+    output.seek(0)
+    output.truncate(0)
+
     for row in frame.itertuples(index=False, name=None):
         writer.writerow([_csv_safe(value) for value in row])
-    return output.getvalue().encode("utf-8-sig")
+        if output.tell() >= int(flush_bytes):
+            yield output.getvalue().encode("utf-8")
+            output.seek(0)
+            output.truncate(0)
+
+    remaining = output.getvalue()
+    if remaining:
+        yield remaining.encode("utf-8")
+
+
+def export_frame_csv(frame):
+    """Compatibility helper for callers/tests that explicitly need CSV bytes."""
+    return b"".join(iter_frame_csv(frame))
