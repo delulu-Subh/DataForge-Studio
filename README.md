@@ -180,6 +180,8 @@ The default workspace is local:
 
 The original upload is retained separately from analysis outputs. Do not place secrets, personal credentials or private production data in the source release.
 
+**Render Free hosting is non-durable.** Its filesystem is ephemeral, so SQLite workspaces, uploaded files, analyses and reports may be erased after idle spin-down, restart or redeploy. The hosted Free demo displays a warning; use only non-sensitive sample data and download exports immediately. Do not treat it as production storage.
+
 ## Configuration
 
 Environment variables are documented in `.env.example`:
@@ -199,6 +201,7 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_ACCESS_MODE` (`local`, `basic`, `accounts` or `public`)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
+- `DATAFORGE_VOLATILE_STORAGE_WARNING` to display an explicit warning for ephemeral hosted demo storage
 - `DATAFORGE_MAINTENANCE_WORKER_ENABLED`, `DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS`, `DATAFORGE_MAINTENANCE_INTERVAL_SECONDS` and `DATAFORGE_MAINTENANCE_BATCH_LIMIT` for the optional in-process guest-retention timer (production/public/persistent-storage only; keep disabled for local installs)
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`
@@ -244,11 +247,11 @@ See `docs/FEATURES.md` for the supported analytical functions and limitations.
 
 ## Hosted demo deployment
 
-A single-instance Render Blueprint is provided in `render.yaml`. It uses a
-persistent disk for uploads, SQLite state and generated reports. See
-`docs/RENDER_DEPLOYMENT.md` before deploying; this is a paid `0.5c-512mb` plan
-configuration and is not suitable for horizontal scaling with the current
-SQLite/local-filesystem storage design.
+A single-instance Render Blueprint is provided in `render.yaml` for a
+**Free hosted demo**. It intentionally has no persistent disk: uploads, SQLite
+state and generated reports are temporary and can be lost on restart, redeploy
+or idle spin-down. It is not a production deployment. See
+`docs/RENDER_DEPLOYMENT.md` before deploying.
 
 ## Verification documents
 
