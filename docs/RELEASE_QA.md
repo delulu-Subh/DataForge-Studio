@@ -289,3 +289,10 @@ The optional --check mode returns exit code 1 when a configurable threshold is e
 The maintenance report and guide are included in the source-release allowlist and required-file audit. Unit tests use a temporary SQLite database to verify the queue/job/retention counts, storage footprint, threshold alerts, and unchanged database size/cleanup rows after collection.
 
 The maintenance check must execute in the web service's persistent-storage context. It does not configure a separate Render cron service: an independent ephemeral service must not be assumed to share the web service's mounted disk or SQLite database. Scheduling and external alert delivery remain operator responsibilities.
+
+
+## ZIP decompression metadata hardening — follow-up
+
+The XLSX/XLSM preflight no longer relies on ZIP central-directory uncompressed-size fields as its byte limit. It reads the raw compressed byte span for each stored/DEFLATE member and incrementally decodes it with an output ceiling; the measured output is checked against the configured total expansion and compression-ratio limits, then compared with the declared size and CRC. Unsupported compression methods fail closed. A regression fixture deliberately understates the central-directory uncompressed size while retaining the original local header and DEFLATE bytes; preflight must reject the actual expanded output before openpyxl is invoked.
+
+The PowerShell backup verifier similarly counts actual emitted member bytes while reading each ZIP member to completion, enforces the configured expansion/compression limits, and checks emitted length against the ZIP entry metadata before publishing or restoring.
