@@ -972,6 +972,9 @@ def export_dataset_view(dataset_id):
                         frame, query, requested_filters
                     ),
                     temp_dir=current_app.config.get("TEMP_FOLDER"),
+                    max_spool_bytes=current_app.config.get(
+                        "MAX_SORTED_EXPORT_SPOOL_BYTES", 512 * 1024 * 1024
+                    ),
                 )
                 first_chunk = next(sorted_chunks)
             except DatasetSortUnsupported:

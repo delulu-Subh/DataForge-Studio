@@ -204,3 +204,36 @@ def test_disk_backed_sorted_export_declines_object_sort_columns(tmp_path):
                 temp_dir=tmp_path,
             )
         )
+
+
+
+def test_disk_backed_sorted_export_enforces_temporary_database_limit(tmp_path):
+    from app.data.readers import DatasetReadError, iter_csv_sorted_export
+
+    path = tmp_path / "spool-limit.csv"
+    path.write_text(
+        "name,amount\n"
+        + "".join(f"{'x' * 90 + str(index)}, {index}\n".replace(", ", ",") for index in range(250)),
+        encoding="utf-8",
+    )
+    options = reader_options() | {
+        "max_rows": 500,
+        "max_total_cells": 1_000,
+        "max_file_bytes": 100_000,
+        "max_field_chars": 1_000,
+        "max_record_bytes": 2_000,
+    }
+    with pytest.raises(DatasetReadError, match="temporary-database limit"):
+        b"".join(
+            iter_csv_sorted_export(
+                path,
+                "csv",
+                sort_by="amount",
+                ascending=True,
+                columns=["name", "amount"],
+                dtype_map={"name": "object", "amount": "int64"},
+                reader_options=options,
+                temp_dir=tmp_path,
+                max_spool_bytes=16 * 1024,
+            )
+        )

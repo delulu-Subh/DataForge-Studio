@@ -812,6 +812,7 @@ def iter_csv_sorted_export(
     transform=None,
     temp_dir: str | Path | None = None,
     flush_bytes: int = 65_536,
+    max_spool_bytes: int = 512 * 1024 * 1024,
 ):
     """Stream a globally sorted CSV export using an on-disk SQLite spool.
 
@@ -830,6 +831,7 @@ def iter_csv_sorted_export(
         raise DatasetReadError("At least one valid export column is required.")
     if isinstance(flush_bytes, bool) or int(flush_bytes) < 1:
         raise DatasetReadError("CSV export flush size must be a positive integer.")
+    spool_limit = _check_limit(max_spool_bytes, "sorted-export-spool")
 
     dtype = str((dtype_map or {}).get(sort_by, ""))
     boolean_dtypes = {"bool", "boolean"}
@@ -900,6 +902,14 @@ def iter_csv_sorted_export(
                     )
                     """
                 )
+                page_size = int(connection.execute("PRAGMA page_size").fetchone()[0])
+                max_pages = spool_limit // page_size
+                current_pages = int(connection.execute("PRAGMA page_count").fetchone()[0])
+                if max_pages < current_pages:
+                    raise DatasetReadError(
+                        "The configured sorted-export spool limit is too small for the temporary SQLite database."
+                    )
+                connection.execute(f"PRAGMA max_page_count = {max_pages}")
 
                 chunks = iter_csv_chunks(
                     source,
