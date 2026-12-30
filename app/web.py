@@ -44,6 +44,27 @@ def repo():
     )
 
 
+def _dataset_csv_dtype_map(dataset):
+    """Reuse upload-time Pandas dtypes so chunked pages match full-read values."""
+    allowed = {
+        "object", "bool", "boolean", "string",
+        "int8", "int16", "int32", "int64",
+        "uint8", "uint16", "uint32", "uint64",
+        "float16", "float32", "float64",
+        "Int8", "Int16", "Int32", "Int64",
+        "UInt8", "UInt16", "UInt32", "UInt64",
+        "Float32", "Float64",
+    }
+    columns = dataset.get("profile", {}).get("columns", [])
+    dtype_map = {
+        str(column["name"]): str(column["dtype"])
+        for column in columns
+        if column.get("name") is not None
+        and str(column.get("dtype")) in allowed
+    }
+    return dtype_map or None
+
+
 def _nonce_standalone_report_blocks(document):
     """Bind self-contained report CSS/JS blocks to this response's CSP nonce."""
     nonce = _csp_nonce()
@@ -546,6 +567,7 @@ def dataset_preview(dataset_id):
                 max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
                 max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
                 max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                dtype_map=_dataset_csv_dtype_map(dataset),
             )
         else:
             full_frame = read_dataset(
@@ -616,6 +638,7 @@ def dataset_records(dataset_id):
                     max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
                     max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
                     max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                    dtype_map=_dataset_csv_dtype_map(dataset),
                 )
                 raw_columns = request.args.get("columns")
                 if raw_columns:
@@ -731,6 +754,7 @@ def export_dataset_view(dataset_id):
                     max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
                     max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
                     max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                    dtype_map=_dataset_csv_dtype_map(dataset),
                 )
             except DatasetReadError as exc:
                 return jsonify({"error":"export_failed","message":str(exc)}),422
