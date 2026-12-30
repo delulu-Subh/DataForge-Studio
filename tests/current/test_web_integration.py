@@ -1388,3 +1388,25 @@ def test_non_sorted_columnar_exports_stream_bounded_filtered_rows(
     ].tolist()
     assert [float(row[index]) for row in table[1:]] == [float(value) for value in expected]
     response.close()
+
+def test_bounded_non_sorted_export_spool_is_removed_on_early_response_close(
+    web_app, tmp_path, monkeypatch
+):
+    import pandas as pd
+    from pathlib import Path
+    from app.web import _bounded_frame_csv_response
+
+    monkeypatch.setitem(web_app.config, "TEMP_FOLDER", str(tmp_path))
+    with web_app.test_request_context("/"):
+        response = _bounded_frame_csv_response(
+            {"id": "early-close-export"},
+            [pd.DataFrame({"customer": ["A", "B"], "amount": [10, 20]})],
+            ["customer", "amount"],
+            "",
+            [],
+        )
+        spools = list(Path(tmp_path).glob("dataforge-bounded-export-*"))
+        assert len(spools) == 1
+        assert (spools[0] / "export.csv").is_file()
+        response.close()
+        assert not spools[0].exists()
