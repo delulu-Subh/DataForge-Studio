@@ -17,6 +17,19 @@ def test_application_uses_config(isolated_app_factory):
     assert "dataforge_guest_retention_worker" not in app.extensions
 
 
+def test_volatile_storage_warning_is_rendered_only_when_enabled(isolated_app_factory):
+    enabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": True})
+    enabled_response = enabled.test_client().get("/")
+    assert enabled_response.status_code == 200
+    assert b"Temporary demo hosting" in enabled_response.data
+    assert b"Do not upload confidential or irreplaceable data." in enabled_response.data
+
+    disabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": False})
+    disabled_response = disabled.test_client().get("/")
+    assert disabled_response.status_code == 200
+    assert b"Temporary demo hosting" not in disabled_response.data
+
+
 def test_health_endpoint_returns_success(isolated_app_factory):
     client = isolated_app_factory().test_client()
 
