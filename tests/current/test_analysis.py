@@ -107,7 +107,7 @@ def test_correlation_is_calculated_from_source_values(sales_frame, sales_profile
     assert pair["sample_size"] == 10
     adjustment = result["statistics"]["correlations"]["adjustment"]
     assert adjustment["method"] == "Benjamini-Hochberg"
-    assert adjustment["total_tests"] == 0
+    assert adjustment["total_tests"] == 1
     assert adjustment["suppressed_pairs"] > 0
 
 
