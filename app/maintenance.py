@@ -194,3 +194,131 @@ def enqueue_inactive_public_guest_cleanup(
         "deferred_active_workspaces": deferred,
         "cleanup_items_queued": queued_cleanup,
     }
+
+
+
+def run_guest_retention_sweep(
+    database_path: str | Path,
+    roots: Mapping[str, str | Path],
+    *,
+    retention_days: int = 30,
+    workspace_limit: int = 100,
+    cleanup_limit: int = 1000,
+    logger=None,
+) -> dict[str, dict[str, int]]:
+    """Expire one bounded batch of inactive guest workspaces and retry cleanup."""
+    expiry = enqueue_inactive_public_guest_cleanup(
+        database_path,
+        retention_days=retention_days,
+        limit=workspace_limit,
+    )
+    cleanup = process_pending_file_cleanup(
+        database_path,
+        roots,
+        logger=logger,
+        limit=cleanup_limit,
+    )
+    if logger is not None:
+        logger.info(
+            "Scheduled guest retention sweep: expired=%s deferred_active=%s "
+            "files_queued=%s files_removed=%s cleanup_failures=%s",
+            expiry["expired_workspaces"],
+            expiry["deferred_active_workspaces"],
+            expiry["cleanup_items_queued"],
+            cleanup["removed"],
+            cleanup["failed"],
+        )
+        if cleanup["failed"]:
+            logger.warning(
+                "Scheduled guest retention sweep left %s cleanup item(s) for retry.",
+                cleanup["failed"],
+            )
+    return {"expiry": expiry, "cleanup": cleanup}
+
+
+def run_periodic_maintenance_loop(
+    stop_event,
+    callback,
+    *,
+    initial_delay_seconds: float,
+    interval_seconds: float,
+    logger=None,
+) -> None:
+    """Run a callback after a startup delay and then at a fixed interval."""
+    if initial_delay_seconds < 0 or interval_seconds <= 0:
+        raise ValueError("Maintenance delays must be non-negative and intervals positive.")
+    if stop_event.wait(initial_delay_seconds):
+        return
+
+    while not stop_event.is_set():
+        try:
+            callback()
+        except Exception:
+            if logger is not None:
+                logger.exception("Scheduled guest retention maintenance failed.")
+        if stop_event.wait(interval_seconds):
+            return
+
+
+def start_guest_retention_worker(app):
+    """Start one opt-in, daemonized maintenance thread in the web worker process."""
+    from threading import Event, Thread
+
+    if not app.config.get("MAINTENANCE_WORKER_ENABLED", False) or app.testing:
+        return None
+
+    existing = app.extensions.get("dataforge_guest_retention_worker")
+    if existing is not None and existing["thread"].is_alive():
+        return existing
+
+    stop_event = Event()
+    roots = {
+        "uploads": app.config["UPLOAD_FOLDER"],
+        "reports": app.config["REPORT_FOLDER"],
+        "runs": app.config["RUN_FOLDER"],
+    }
+
+    def sweep():
+        run_guest_retention_sweep(
+            app.config["DATABASE_PATH"],
+            roots,
+            retention_days=int(app.config["GUEST_RETENTION_DAYS"]),
+            workspace_limit=int(app.config["MAINTENANCE_BATCH_LIMIT"]),
+            cleanup_limit=1000,
+            logger=app.logger,
+        )
+
+    worker = Thread(
+        target=run_periodic_maintenance_loop,
+        kwargs={
+            "stop_event": stop_event,
+            "callback": sweep,
+            "initial_delay_seconds": float(app.config["MAINTENANCE_INITIAL_DELAY_SECONDS"]),
+            "interval_seconds": float(app.config["MAINTENANCE_INTERVAL_SECONDS"]),
+            "logger": app.logger,
+        },
+        name="dataforge-guest-retention",
+        daemon=True,
+    )
+    state = {"thread": worker, "stop_event": stop_event, "sweep": sweep}
+    app.extensions["dataforge_guest_retention_worker"] = state
+    worker.start()
+    app.logger.info(
+        "Guest retention worker started: first sweep in %s seconds, interval %s seconds.",
+        app.config["MAINTENANCE_INITIAL_DELAY_SECONDS"],
+        app.config["MAINTENANCE_INTERVAL_SECONDS"],
+    )
+    return state
+
+
+def stop_guest_retention_worker(app, *, timeout: float = 5.0) -> bool:
+    """Signal the optional worker to stop; intended for tests and graceful shutdown."""
+    state = app.extensions.get("dataforge_guest_retention_worker")
+    if state is None:
+        return True
+    state["stop_event"].set()
+    state["thread"].join(timeout=max(0.0, float(timeout)))
+    stopped = not state["thread"].is_alive()
+    if stopped:
+        app.extensions.pop("dataforge_guest_retention_worker", None)
+    return stopped
