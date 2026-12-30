@@ -340,6 +340,72 @@ def _normalized_column_names(columns: Iterable[Any]) -> list[str]:
     return output
 
 
+def iter_csv_chunks(
+    path: str | Path,
+    extension: str,
+    *,
+    max_rows: int,
+    max_columns: int,
+    max_total_cells: int,
+    max_file_bytes: int,
+    max_field_chars: int,
+    max_record_bytes: int,
+    chunk_size: int = 2_000,
+):
+    """Return a lazy chunk iterator after synchronous CSV preflight validation."""
+    path = Path(path)
+    if extension.lower() not in {"csv", "tsv", "txt"}:
+        raise DatasetReadError("Chunked exports currently support CSV, TSV and TXT.")
+    page_size = _check_limit(chunk_size, "chunk-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    field_limit = _check_limit(max_field_chars, "field-size")
+    record_limit = _check_limit(max_record_bytes, "record-size")
+    try:
+        file_size = path.stat().st_size
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect uploaded file: {exc}") from exc
+    if file_limit is not None and file_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+
+    delimiter = "\t" if extension.lower() == "tsv" else None
+    _, header, selected_delimiter, encoding = _preflight_csv(
+        path,
+        delimiter,
+        row_limit,
+        column_limit,
+        cell_limit,
+        field_limit,
+        record_limit,
+    )
+    normalized_header = _normalized_column_names(header)
+
+    def generate():
+        reader = pd.read_csv(
+            path,
+            sep=selected_delimiter,
+            encoding=encoding,
+            header=0,
+            names=normalized_header,
+            chunksize=page_size,
+            low_memory=False,
+        )
+        try:
+            for chunk in reader:
+                chunk.columns = normalized_header
+                yield chunk
+        except (UnicodeDecodeError, pd.errors.ParserError) as exc:
+            raise DatasetReadError(f"Could not stream CSV records: {exc}") from exc
+        finally:
+            reader.close()
+
+    return generate()
+
+
 def read_csv_page(
     path: str | Path,
     extension: str,
