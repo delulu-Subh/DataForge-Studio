@@ -86,6 +86,7 @@ REQUIRED_FILES = (
     "docs/BACKUP_RESTORE.md",
     "docs/MAINTENANCE_MONITORING.md",
     "docs/PARSER_LOAD_BENCHMARK.md",
+    "docs/UPLOAD_API_BENCHMARK.md",
     "docs/DEFECT_REGISTER.md",
     "tests/conftest.py",
     "tests/current/test_release_package.py",
