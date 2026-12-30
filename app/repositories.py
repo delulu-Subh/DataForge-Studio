@@ -227,6 +227,43 @@ class Repository:
             cur = conn.execute(f"UPDATE jobs SET {sql}{where}", params)
             return cur.rowcount == 1
 
+    def cancel_active_jobs_for_dataset(self, dataset_id):
+        """Signal cancellation for every active job linked to an owned dataset."""
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT id,status FROM jobs WHERE dataset_id=? AND status IN ('queued','running')"
+            params = [dataset_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            rows = conn.execute(sql, params).fetchall()
+            now = now_iso()
+            queued_cancelled = []
+            running_cancelling = []
+            for row in rows:
+                job_id = row["id"]
+                if row["status"] == "queued":
+                    conn.execute(
+                        """UPDATE jobs SET status='cancelled',progress=100,
+                           stage='cancelled',cancel_requested=1,
+                           error='Cancelled because its dataset is being deleted.',
+                           finished_at=?,updated_at=? WHERE id=?""",
+                        (now, now, job_id),
+                    )
+                    queued_cancelled.append(job_id)
+                else:
+                    conn.execute(
+                        """UPDATE jobs SET cancel_requested=1,
+                           error='Cancellation requested because its dataset is being deleted.',
+                           updated_at=? WHERE id=?""",
+                        (now, job_id),
+                    )
+                    running_cancelling.append(job_id)
+        return {
+            "queued_cancelled": queued_cancelled,
+            "running_cancelling": running_cancelling,
+        }
+
     def request_job_cancel(self, job_id):
         """Request cooperative cancellation for a queued or running owned job."""
         with connect(self.database_path) as conn:
