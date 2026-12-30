@@ -370,3 +370,21 @@ The Render Blueprint in render.yaml is now a Free demo profile. It uses the free
 The Free profile lowers upload, parser, spool, per-guest and service-wide resource ceilings for a 512 MB instance and keeps the application/job worker topology single-process. The persistent-storage guest-retention timer is disabled. These settings reduce resource pressure but do not make the filesystem durable or make the deployment appropriate for production data.
 
 Render's Free Postgres is not selected: it is limited to 1 GB, expires 30 days after creation and has no managed backups. The current Free deployment is therefore an evaluation/portfolio demo only. Live Render has not been reconfigured by this branch; PR review and an explicit deploy action are still required.
+
+
+## Render Free profile validation — 2026-12-30
+
+The Free-only deployment configuration and the application warning were validated in
+[GitHub Actions run #345](https://github.com/delulu-Subh/DataForge-Studio/actions/runs/52775692883),
+against application/test code head
+`24a619a869c45f3b292425b3b1afb1b2076b1cad`. All seven CI jobs passed:
+- Python 3.10, 3.11, 3.12 and 3.13: **382 tests passed on each version**.
+- Windows QA: **382 tests passed**, including PowerShell backup/restore helper validation.
+- Security audit: passed.
+- Chromium browser/component/responsive audit: passed.
+- Immutable source-release build and audit: passed.
+
+The subsequent commit `ba56a84daead0f09bfbec4706a40b44f4b095133` changes
+documentation only; it does not change application or test code. The live Render
+service remains on `main`; no merge, deployment, or paid-resource change is
+included in this validation.
