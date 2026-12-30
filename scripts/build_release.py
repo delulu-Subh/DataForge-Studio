@@ -90,6 +90,7 @@ SCRIPT_FILES = (
     "check_sqlite_integrity.py",
     "benchmark_csv_parser.py",
     "benchmark_upload_api.py",
+    "fuzz_dataset_readers.py",
 )
 
 FORBIDDEN_ROOTS = {
