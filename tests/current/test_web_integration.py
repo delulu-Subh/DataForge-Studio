@@ -327,3 +327,91 @@ def test_csv_data_explorer_empty_page_preserves_schema(web_app):
     assert payload["columns"] == [
         column["name"] for column in dataset["profile"]["columns"]
     ]
+
+
+
+def test_csv_data_explorer_streams_search_and_filters_without_full_dataframe(
+    web_app, monkeypatch
+):
+    import csv
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    baseline = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?limit=200"
+    )
+    assert baseline.status_code == 200
+    all_rows = baseline.get_json()["rows"]
+    expected_amount = [
+        row for row in all_rows
+        if float(row["Amount"]) > 30
+    ]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Filtered CSV routes must use chunked readers.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 30}
+    ])
+    query = urlencode({"filters": filters, "offset": 1, "limit": 3})
+    filtered = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?{query}"
+    )
+    assert filtered.status_code == 200
+    payload = filtered.get_json()
+    assert payload["total_rows"] == len(expected_amount)
+    assert payload["rows"] == expected_amount[1:4]
+
+    search = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?q=Cash&limit=200"
+    )
+    assert search.status_code == 200
+    expected_cash = [
+        row for row in all_rows
+        if any("cash" in str(value).casefold() for value in row.values())
+    ]
+    assert search.get_json()["rows"] == expected_cash
+    assert search.get_json()["total_rows"] == len(expected_cash)
+
+    export = client.get(
+        f"/api/v1/datasets/{dataset_id}/export?{urlencode({'filters': filters})}"
+    )
+    assert export.status_code == 200
+    table = list(csv.reader(io.StringIO(export.data.decode("utf-8-sig"))))
+    assert table[0] == [
+        column["name"] for column in dataset["profile"]["columns"]
+    ]
+    assert len(table) == len(expected_amount) + 1
+
+
+def test_csv_streamed_export_with_no_filter_matches_returns_header_only(
+    web_app, monkeypatch
+):
+    import csv
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Chunked CSV export must not load the full DataFrame.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 10_000_000}
+    ])
+    response = client.get(
+        f"/api/v1/datasets/{dataset_id}/export?"
+        + urlencode({"filters": filters})
+    )
+    assert response.status_code == 200
+    table = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
+    assert len(table) == 1
+    assert table[0] == [
+        column["name"] for column in dataset["profile"]["columns"]
+    ]
