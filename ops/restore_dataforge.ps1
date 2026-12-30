@@ -115,15 +115,28 @@ try {
     $safetyManifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $safetyStage "backup-manifest.json") -Encoding UTF8
     $safetyArchive = Join-Path $SafetyBackupDirectory "DataForge-pre-restore-$stamp.zip"
     $safetyPartial = "$safetyArchive.partial.zip"
-    Compress-Archive -Path (Join-Path $safetyStage "*") -DestinationPath $safetyPartial -CompressionLevel Optimal
-    $safetyVerification = Assert-DataForgeBackupArchive -ArchivePath $safetyPartial
-    if ($safetyVerification.ExpandedBytes -lt 1) {
-        throw "The pre-restore safety archive is unexpectedly empty."
-    }
-    Move-Item -LiteralPath $safetyPartial -Destination $safetyArchive
     $safetyChecksum = "$safetyArchive.sha256"
-    Write-DataForgeBackupChecksum -ArchivePath $safetyArchive -ChecksumPath $safetyChecksum | Out-Null
-    $null = Test-DataForgeBackupChecksum -ArchivePath $safetyArchive -ChecksumPath $safetyChecksum
+    $safetyPublished = $false
+    try {
+        Compress-Archive -Path (Join-Path $safetyStage "*") -DestinationPath $safetyPartial -CompressionLevel Optimal
+        $safetyVerification = Assert-DataForgeBackupArchive -ArchivePath $safetyPartial
+        if ($safetyVerification.ExpandedBytes -lt 1) {
+            throw "The pre-restore safety archive is unexpectedly empty."
+        }
+        Move-Item -LiteralPath $safetyPartial -Destination $safetyArchive
+        Write-DataForgeBackupChecksum -ArchivePath $safetyArchive -ChecksumPath $safetyChecksum | Out-Null
+        $null = Test-DataForgeBackupChecksum -ArchivePath $safetyArchive -ChecksumPath $safetyChecksum
+        $safetyPublished = $true
+    }
+    finally {
+        if (-not $safetyPublished) {
+            foreach ($partialPath in @($safetyPartial, $safetyArchive, $safetyChecksum, "$safetyChecksum.partial")) {
+                if (Test-Path -LiteralPath $partialPath -PathType Leaf) {
+                    Remove-Item -LiteralPath $partialPath -Force
+                }
+            }
+        }
+    }
 
     # Swap directories using same-volume renames. If either install step fails,
     # remove any newly installed directory and put both previous directories back.
