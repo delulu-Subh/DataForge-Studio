@@ -616,3 +616,56 @@ def test_parquet_preview_and_unfiltered_records_use_bounded_page_reader(
     assert records_payload["rows"] == preview_payload["rows"]
     assert len(observed) == 2
     assert all(kwargs["offset"] == 2 and kwargs["limit"] == 2 for _, kwargs in observed)
+
+
+
+@pytest.mark.parametrize("extension", ["arrow", "feather"])
+def test_ipc_preview_and_unfiltered_records_use_bounded_page_reader(
+    web_app, monkeypatch, extension
+):
+    import pandas as pd
+
+    client = web_app.test_client()
+    uploaded = upload_sales(client)
+    dataset_id = uploaded["id"]
+    original_repo_factory = __import__("app.web", fromlist=["repo"]).repo
+    observed = []
+
+    def ipc_repo_factory():
+        repository = original_repo_factory()
+
+        class IpcDatasetRepository:
+            def get_dataset(self, identifier):
+                dataset = repository.get_dataset(identifier)
+                if dataset is not None:
+                    dataset["extension"] = extension
+                return dataset
+
+        return IpcDatasetRepository()
+
+    def bounded_page_reader(path, **kwargs):
+        observed.append((path, kwargs))
+        values = {
+            column["name"]: [None, None]
+            for column in uploaded["profile"]["columns"]
+        }
+        values["OrderID"] = [1003, 1004]
+        values["Region"] = ["East", "South"]
+        return pd.DataFrame(values), int(uploaded["row_count"])
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("IPC/Feather preview and plain records must use bounded batches.")
+
+    monkeypatch.setattr("app.web.repo", ipc_repo_factory)
+    monkeypatch.setattr("app.web.read_ipc_page", bounded_page_reader)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    preview = client.get(f"/api/v1/datasets/{dataset_id}/preview?offset=2&limit=2")
+    assert preview.status_code == 200
+    preview_payload = preview.get_json()
+    records = client.get(f"/api/v1/datasets/{dataset_id}/records?offset=2&limit=2")
+    assert records.status_code == 200
+    records_payload = records.get_json()
+    assert records_payload["rows"] == preview_payload["rows"]
+    assert records_payload["total_rows"] == preview_payload["total_rows"]
+    assert len(observed) == 2

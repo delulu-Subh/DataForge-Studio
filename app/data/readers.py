@@ -24,6 +24,10 @@ class DatasetSortUnsupported(RuntimeError):
     """Raised when a CSV sort cannot safely preserve the dataset's value semantics."""
 
 
+class DatasetPageUnsupported(RuntimeError):
+    """Raised when a format/container cannot use the bounded page reader safely."""
+
+
 _CSV_FIELD_LIMIT_LOCK = threading.RLock()
 
 
@@ -1631,7 +1635,7 @@ def read_parquet_page(
                 f"Parquet data expands beyond the configured {expanded_limit:,}-byte safety limit."
             )
 
-        batch_size = min(2_000, max(1, page_limit))
+        batch_size = 2_000
         page_end = page_offset + page_limit
         row_cursor = 0
         selected_batches: list[Any] = []
@@ -1669,6 +1673,133 @@ def read_parquet_page(
         raise
     except Exception as exc:
         raise DatasetReadError(f"Could not read a bounded Parquet page: {exc}") from exc
+
+
+
+def read_ipc_page(
+    path: str | Path,
+    *,
+    offset: int,
+    limit: int,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+) -> tuple[pd.DataFrame, int]:
+    """Read an Arrow IPC file/Feather V2 page from bounded scanner batches.
+
+    IPC streams and containers unsupported by the Arrow dataset scanner raise
+    DatasetPageUnsupported so the caller can preserve the existing reader
+    fallback. Only rows overlapping the requested page are retained and
+    converted to Pandas; the complete scan still validates global row/cell
+    limits and computes an accurate total row count.
+    """
+    if isinstance(offset, bool) or int(offset) < 0:
+        raise DatasetReadError("Page offset must be a non-negative integer.")
+    page_offset = int(offset)
+    page_limit = _check_limit(limit, "page-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    source = Path(path)
+
+    try:
+        before = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect Arrow IPC file: {exc}") from exc
+    if file_limit is not None and before.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    original_signature = (
+        int(before.st_dev),
+        int(before.st_ino),
+        int(before.st_size),
+        int(before.st_mtime_ns),
+        int(before.st_ctime_ns),
+    )
+
+    try:
+        import pyarrow as pa
+        import pyarrow.dataset as ds
+    except ImportError as exc:
+        raise DatasetReadError(
+            "Arrow/Feather reading requires the optional pyarrow package."
+        ) from exc
+
+    try:
+        dataset = ds.dataset(str(source), format="ipc")
+    except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError) as exc:
+        raise DatasetPageUnsupported(
+            "Bounded Arrow IPC pagination requires an Arrow IPC file or Feather V2 container."
+        ) from exc
+
+    schema = dataset.schema
+    schema_columns = getattr(schema, "num_fields", None)
+    if schema_columns is None:
+        raise DatasetPageUnsupported(
+            "The Arrow IPC schema does not expose a bounded field count."
+        )
+    schema_columns = int(schema_columns)
+    if column_limit is not None and schema_columns > column_limit:
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {column_limit:,} columns."
+        )
+
+    try:
+        scanner = dataset.scanner(batch_size=2_000)
+        batches = scanner.to_batches()
+    except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError) as exc:
+        raise DatasetPageUnsupported(
+            "This Arrow IPC container does not support bounded scanner pagination."
+        ) from exc
+
+    row_cursor = 0
+    page_end = page_offset + page_limit
+    selected_batches: list[Any] = []
+    try:
+        for batch in batches:
+            batch_rows = int(batch.num_rows)
+            batch_end = row_cursor + batch_rows
+            if row_limit is not None and batch_end > row_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {row_limit:,} rows."
+                )
+            if cell_limit is not None and batch_end * schema_columns > cell_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {cell_limit:,} cells."
+                )
+
+            if batch_end > page_offset and row_cursor < page_end:
+                slice_start = max(0, page_offset - row_cursor)
+                slice_end = min(batch_rows, page_end - row_cursor)
+                if slice_end > slice_start:
+                    selected_batches.append(
+                        batch.slice(slice_start, slice_end - slice_start)
+                    )
+
+            row_cursor = batch_end
+
+        table = pa.Table.from_batches(selected_batches, schema=schema)
+        frame = table.to_pandas()
+        after = source.stat()
+        current_signature = (
+            int(after.st_dev),
+            int(after.st_ino),
+            int(after.st_size),
+            int(after.st_mtime_ns),
+            int(after.st_ctime_ns),
+        )
+        if current_signature != original_signature:
+            raise DatasetReadError(
+                "Dataset contents changed while the Arrow IPC page was being prepared."
+            )
+        return frame, row_cursor
+    except DatasetReadError:
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Could not read a bounded Arrow IPC page: {exc}") from exc
 
 def _read_ipc(
     path: Path,

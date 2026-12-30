@@ -17,6 +17,7 @@ from .data.readers import (
     read_csv_page,
     read_csv_sorted_page,
     read_parquet_page,
+    read_ipc_page,
     iter_csv_sorted_export,
     iter_csv_chunks,
     DatasetReadError,
@@ -85,6 +86,34 @@ def _read_dataset_parquet_page(dataset, *, offset, limit):
         max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
         max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
         max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+    )
+
+
+def _read_dataset_ipc_page(dataset, *, offset, limit):
+    return read_ipc_page(
+        Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+        offset=offset,
+        limit=limit,
+        max_rows=current_app.config["MAX_ROWS"],
+        max_columns=current_app.config.get("MAX_COLUMNS", 500),
+        max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+        max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+    )
+
+
+def _read_dataset_full_frame(dataset):
+    return read_dataset(
+        Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+        dataset["extension"],
+        max_rows=current_app.config["MAX_ROWS"],
+        max_columns=current_app.config.get("MAX_COLUMNS", 500),
+        max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+        max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+        max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+        max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+        max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+        max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+        max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
     )
 
 def _can_stream_explorer_filters(dataset, filters):
@@ -648,20 +677,17 @@ def dataset_preview(dataset_id):
             frame, preview_total_rows = _read_dataset_parquet_page(
                 dataset, offset=offset, limit=limit
             )
+        elif dataset["extension"].lower() in {"arrow", "feather"}:
+            try:
+                frame, preview_total_rows = _read_dataset_ipc_page(
+                    dataset, offset=offset, limit=limit
+                )
+            except DatasetPageUnsupported:
+                full_frame = _read_dataset_full_frame(dataset)
+                frame = full_frame.iloc[offset:offset + limit]
+                preview_total_rows = len(full_frame)
         else:
-            full_frame = read_dataset(
-                path,
-                dataset["extension"],
-                max_rows=current_app.config["MAX_ROWS"],
-                max_columns=current_app.config.get("MAX_COLUMNS", 500),
-                max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
-                max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
-                max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
-                max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
-                max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
-                max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
-                max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
-            )
+            full_frame = _read_dataset_full_frame(dataset)
             frame = full_frame.iloc[offset:offset + limit]
             preview_total_rows = len(full_frame)
     except DatasetReadError as exc:
@@ -686,6 +712,65 @@ def dataset_preview(dataset_id):
 def dataset_records(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
+
+    if dataset["extension"].lower() in {"arrow", "feather"}:
+        query = request.args.get("q", "").strip()[:250]
+        try:
+            requested_filters = json.loads(request.args.get("filters", "[]"))
+        except json.JSONDecodeError:
+            return jsonify({"error":"invalid_filters","message":"filters must be a JSON array."}),400
+        if not isinstance(requested_filters, list) or len(requested_filters) > 20:
+            return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
+        sort_by = request.args.get("sort_by")
+        if not query and not requested_filters and not sort_by:
+            try:
+                offset = max(0, int(request.args.get("offset", 0)))
+            except (TypeError, ValueError):
+                offset = 0
+            try:
+                limit = min(200, max(1, int(request.args.get("limit", 50))))
+            except (TypeError, ValueError):
+                limit = 50
+            schema_columns = [
+                str(column.get("name"))
+                for column in dataset.get("profile", {}).get("columns", [])
+                if column.get("name") is not None
+            ]
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    visible_columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+                if (
+                    not isinstance(visible_columns, list)
+                    or not visible_columns
+                    or any(column not in schema_columns for column in visible_columns)
+                ):
+                    return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+            else:
+                visible_columns = schema_columns
+            try:
+                page_frame, total_rows = _read_dataset_ipc_page(
+                    dataset, offset=offset, limit=limit
+                )
+            except DatasetPageUnsupported:
+                pass
+            except DatasetReadError as exc:
+                return jsonify({"error":"read_failed","message":str(exc)}),422
+            else:
+                page_frame = page_frame.reindex(columns=visible_columns)
+                records = [
+                    {str(key): _safe_cell(value) for key, value in row.items()}
+                    for row in page_frame.to_dict(orient="records")
+                ]
+                return jsonify({
+                    "columns": list(page_frame.columns),
+                    "rows": records,
+                    "total_rows": total_rows,
+                    "offset": offset,
+                    "limit": limit,
+                })
 
     if dataset["extension"].lower() == "parquet":
         query = request.args.get("q", "").strip()[:250]

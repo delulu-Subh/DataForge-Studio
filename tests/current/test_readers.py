@@ -710,3 +710,113 @@ def test_parquet_page_enforces_metadata_limits_before_batch_reads(tmp_path, monk
             max_expanded_bytes=1_000,
         )
     assert observed["batches"] == 0
+
+
+
+def test_ipc_page_materializes_only_requested_batch_slice(tmp_path, monkeypatch):
+    import sys
+    import types
+    from app.data.readers import read_ipc_page
+
+    path = tmp_path / "paged.arrow"
+    path.write_bytes(b"mock arrow file")
+    observed = {"batch_size": None, "batches": 0, "converted_rows": 0}
+
+    class FakeSchema:
+        num_fields = 1
+
+    class FakeBatch:
+        def __init__(self, values):
+            self.values = list(values)
+            self.num_rows = len(self.values)
+
+        def slice(self, offset, length):
+            return FakeBatch(self.values[offset:offset + length])
+
+    class FakeScanner:
+        def to_batches(self):
+            for values in ([1, 2, 3], [4, 5, 6], [7, 8]):
+                observed["batches"] += 1
+                yield FakeBatch(values)
+
+    class FakeDataset:
+        schema = FakeSchema()
+
+        def scanner(self, batch_size):
+            observed["batch_size"] = batch_size
+            return FakeScanner()
+
+    class FakeTable:
+        def __init__(self, values):
+            self.values = values
+
+        @staticmethod
+        def from_batches(batches, schema=None):
+            values = [value for batch in batches for value in batch.values]
+            observed["converted_rows"] = len(values)
+            return FakeTable(values)
+
+        def to_pandas(self):
+            return pd.DataFrame({"value": self.values})
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pa.Table = FakeTable
+    fake_pa.ArrowInvalid = type("ArrowInvalid", (Exception,), {})
+    fake_pa.ArrowTypeError = type("ArrowTypeError", (Exception,), {})
+    fake_ds = types.ModuleType("pyarrow.dataset")
+    fake_ds.dataset = lambda source, format: FakeDataset()
+    fake_pa.dataset = fake_ds
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.dataset", fake_ds)
+
+    frame, total_rows = read_ipc_page(
+        path,
+        offset=3,
+        limit=2,
+        max_rows=20,
+        max_columns=2,
+        max_total_cells=40,
+        max_file_bytes=1_000,
+    )
+    assert total_rows == 8
+    assert frame["value"].tolist() == [4, 5]
+    assert observed["batch_size"] == 2_000
+    assert observed["batches"] == 2
+    assert observed["converted_rows"] == 2
+
+
+def test_ipc_page_rejects_width_before_scanning(tmp_path, monkeypatch):
+    import sys
+    import types
+    from app.data.readers import read_ipc_page
+
+    path = tmp_path / "wide.arrow"
+    path.write_bytes(b"mock arrow file")
+    observed = {"scanner_calls": 0}
+
+    class FakeDataset:
+        schema = types.SimpleNamespace(num_fields=3)
+
+        def scanner(self, batch_size):
+            observed["scanner_calls"] += 1
+            raise AssertionError("Width limit should reject before scanning.")
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pa.ArrowInvalid = type("ArrowInvalid", (Exception,), {})
+    fake_pa.ArrowTypeError = type("ArrowTypeError", (Exception,), {})
+    fake_ds = types.ModuleType("pyarrow.dataset")
+    fake_ds.dataset = lambda source, format: FakeDataset()
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.dataset", fake_ds)
+
+    with pytest.raises(DatasetReadError, match="configured limit of 2 columns"):
+        read_ipc_page(
+            path,
+            offset=0,
+            limit=5,
+            max_rows=20,
+            max_columns=2,
+            max_total_cells=100,
+            max_file_bytes=1_000,
+        )
+    assert observed["scanner_calls"] == 0
