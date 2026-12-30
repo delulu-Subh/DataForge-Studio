@@ -142,6 +142,12 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
         throw "The isolated multipart upload benchmark failed."
     }
 
+    Write-Host "Running deterministic parser mutation campaign..." -ForegroundColor Cyan
+    & $QaPython scripts/fuzz_dataset_readers.py --iterations 250 --seed 20261230 --max-file-bytes 65536 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The deterministic parser mutation campaign failed."
+    }
+
     & $QaPython -m pytest -q
     if ($LASTEXITCODE -ne 0) {
         throw "The complete pytest suite failed. Review the test output above."
