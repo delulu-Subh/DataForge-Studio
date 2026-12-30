@@ -32,6 +32,20 @@ if (-not (Test-Path -LiteralPath $instancePath -PathType Container)) {
 
 New-Item -ItemType Directory -Force -Path $DestinationDirectory | Out-Null
 $DestinationDirectory = (Resolve-Path -LiteralPath $DestinationDirectory).Path
+$destinationFullPath = [IO.Path]::GetFullPath($DestinationDirectory)
+$projectRootFullPath = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd([char]'\', [char]'/')
+$projectRootPrefix = $projectRootFullPath + [IO.Path]::DirectorySeparatorChar
+if (
+    [string]::Equals(
+        $destinationFullPath.TrimEnd([char]'\', [char]'/'),
+        $projectRootFullPath,
+        [StringComparison]::OrdinalIgnoreCase
+    ) -or
+    $destinationFullPath.StartsWith($projectRootPrefix, [StringComparison]::OrdinalIgnoreCase)
+) {
+    throw "Backup destination must be outside the project directory and source tree."
+}
+
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $archiveName = "DataForge-$stamp.zip"
 $archivePath = Join-Path $DestinationDirectory $archiveName
@@ -48,75 +62,13 @@ try {
         Copy-Item -LiteralPath $reportsPath -Destination (Join-Path $stage "reports") -Recurse
     }
 
-    # Verify every staged SQLite database before publishing an archive. The
-    # application-stopped precondition above gives this check a quiescent copy.
+    # Validate every staged SQLite database before creating the archive.
+    # The application-stopped precondition gives this check a quiescent snapshot.
     $sqliteFiles = @(
         Get-ChildItem -LiteralPath (Join-Path $stage "instance") -File -Recurse |
-        Where-Object { $_.Extension -match '^\.(sqlite|sqlite3|db)
-        application = "DataForge Studio"
-        format_version = 2
-        created_utc = [DateTime]::UtcNow.ToString("o")
-        source_project = $ProjectRoot
-        includes = @("instance", "reports (when present)")
-        integrity = "SQLite PRAGMA quick_check when databases exist; SHA-256 sidecar; ZIP entries read and validated before publication"
-        sqlite_integrity_checked = [bool]($sqliteFiles.Count -gt 0)
-        sqlite_database_count = [int]$sqliteFiles.Count
-        note = "Application must be stopped during backup and restore."
-    }
-    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stage "backup-manifest.json") -Encoding UTF8
-
-    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $partialArchivePath -CompressionLevel Optimal
-    $verification = Assert-DataForgeBackupArchive -ArchivePath $partialArchivePath
-    if ($verification.EntryCount -lt 2 -or $verification.ExpandedBytes -lt 1) {
-        throw "The generated archive does not contain a non-empty instance backup."
-    }
-
-    # Publish only a ZIP whose paths, manifest and every compressed member have passed validation.
-    Move-Item -LiteralPath $partialArchivePath -Destination $archivePath
-    Write-DataForgeBackupChecksum -ArchivePath $archivePath -ChecksumPath $checksumPath | Out-Null
-    $null = Test-DataForgeBackupChecksum -ArchivePath $archivePath -ChecksumPath $checksumPath
-    $published = $true
-
-    # Retention is applied only after the new archive and checksum are verified.
-    $cutoff = [DateTime]::UtcNow.AddDays(-$RetentionDays)
-    $expired = @(
-        Get-ChildItem -LiteralPath $DestinationDirectory -File -Filter "DataForge-*.zip" |
-        Where-Object {
-            $_.LastWriteTimeUtc -lt $cutoff -and
-            $_.FullName -ne $archivePath
-        }
+        Where-Object { $_.Extension -match '^\.(sqlite|sqlite3|db)$' }
     )
-    foreach ($oldArchive in $expired) {
-        $oldChecksum = "$($oldArchive.FullName).sha256"
-        Remove-Item -LiteralPath $oldArchive.FullName -Force
-        if (Test-Path -LiteralPath $oldChecksum -PathType Leaf) {
-            Remove-Item -LiteralPath $oldChecksum -Force
-        }
-    }
-
-    Write-Output "Backup created and verified: $archivePath"
-    Write-Output "SHA-256 checksum: $checksumPath"
-    Write-Output "Verified entries: $($verification.EntryCount); expanded bytes: $($verification.ExpandedBytes)"
-    Write-Output "Retention: $RetentionDays days; expired archives removed: $($expired.Count)"
-}
-finally {
-    if (Test-Path -LiteralPath $stage) {
-        Remove-Item -LiteralPath $stage -Recurse -Force
-    }
-    if (Test-Path -LiteralPath $partialArchivePath) {
-        Remove-Item -LiteralPath $partialArchivePath -Force
-    }
-    if (-not $published) {
-        if (Test-Path -LiteralPath $archivePath) {
-            Remove-Item -LiteralPath $archivePath -Force
-        }
-        if (Test-Path -LiteralPath $checksumPath) {
-            Remove-Item -LiteralPath $checksumPath -Force
-        }
-    }
-}
- }
-    )
+    $sqliteIntegrityChecked = $false
     if ($sqliteFiles.Count -gt 0) {
         $pythonPath = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
         if (-not (Test-Path -LiteralPath $pythonPath -PathType Leaf)) {
@@ -135,10 +87,10 @@ finally {
         }
         $databaseArguments = @($sqliteFiles | ForEach-Object { $_.FullName })
         & $pythonPath $integrityScript @databaseArguments
-        & $pythonPath -c $integrityCode @databaseArguments
         if ($LASTEXITCODE -ne 0) {
             throw "A staged SQLite database failed PRAGMA quick_check. No backup archive was published."
         }
+        $sqliteIntegrityChecked = $true
     }
 
     $manifest = [ordered]@{
@@ -147,7 +99,9 @@ finally {
         created_utc = [DateTime]::UtcNow.ToString("o")
         source_project = $ProjectRoot
         includes = @("instance", "reports (when present)")
-        integrity = "SHA-256 sidecar; ZIP entries read and validated before publication"
+        integrity = "Read-only SQLite quick_check when databases exist; SHA-256 sidecar; ZIP member verification"
+        sqlite_integrity_checked = [bool]$sqliteIntegrityChecked
+        sqlite_database_count = [int]$sqliteFiles.Count
         note = "Application must be stopped during backup and restore."
     }
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $stage "backup-manifest.json") -Encoding UTF8
@@ -158,13 +112,13 @@ finally {
         throw "The generated archive does not contain a non-empty instance backup."
     }
 
-    # Publish only a ZIP whose paths, manifest and every compressed member have passed validation.
+    # Publish only a ZIP whose paths, manifest and every compressed member passed validation.
     Move-Item -LiteralPath $partialArchivePath -Destination $archivePath
     Write-DataForgeBackupChecksum -ArchivePath $archivePath -ChecksumPath $checksumPath | Out-Null
     $null = Test-DataForgeBackupChecksum -ArchivePath $archivePath -ChecksumPath $checksumPath
     $published = $true
 
-    # Retention is applied only after the new archive and checksum are verified.
+    # Retention runs only after the new archive and checksum are verified.
     $cutoff = [DateTime]::UtcNow.AddDays(-$RetentionDays)
     $expired = @(
         Get-ChildItem -LiteralPath $DestinationDirectory -File -Filter "DataForge-*.zip" |
@@ -183,6 +137,7 @@ finally {
 
     Write-Output "Backup created and verified: $archivePath"
     Write-Output "SHA-256 checksum: $checksumPath"
+    Write-Output "SQLite integrity checked: $sqliteIntegrityChecked ($($sqliteFiles.Count) database(s))"
     Write-Output "Verified entries: $($verification.EntryCount); expanded bytes: $($verification.ExpandedBytes)"
     Write-Output "Retention: $RetentionDays days; expired archives removed: $($expired.Count)"
 }
