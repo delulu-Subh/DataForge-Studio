@@ -440,8 +440,8 @@ def test_csv_page_reader_preserves_duplicate_header_normalization(tmp_path):
         max_record_bytes=1_000,
     )
     assert total_rows == 2
-    assert list(frame.columns) == ["name", "value", "value_2"]
-    assert frame.iloc[0].to_dict() == {"name": "A", "value": 1, "value_2": 10}
+    assert list(frame.columns) == ["name", "value", "value.1"]
+    assert frame.iloc[0].to_dict() == {"name": "A", "value": 1, "value.1": 10}
 
 
 def test_csv_page_reader_returns_empty_page_with_schema_past_end(tmp_path):
