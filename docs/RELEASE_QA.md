@@ -307,9 +307,9 @@ The Windows end-to-end recovery test creates a sample SQLite database, verifies 
 
 ## In-process guest-retention scheduling — Phase 3D completion
 
-The existing Render Blueprint now enables the guest-retention worker in the existing single Gunicorn web worker. The worker waits 300 seconds after startup and then executes one bounded sweep every 86,400 seconds. Each pass examines up to 100 inactive anonymous workspaces and retries up to 1,000 pending filesystem-cleanup entries. It uses the same configured SQLite database and persistent disk as the web application; no separate ephemeral Render cron service is created.
+The application supports an opt-in guest-retention worker inside a single Gunicorn web worker for a deployment that has a durable shared SQLite/filesystem context. It waits 300 seconds after startup and then executes one bounded sweep every 86,400 seconds. Each pass examines up to 100 inactive anonymous workspaces and retries up to 1,000 pending filesystem-cleanup entries.
 
-The worker is disabled by default outside that Blueprint and is fail-closed: application startup only accepts it in production public mode with persistent storage required and DEBUG disabled. Keep Gunicorn at one worker while it is enabled. The first sweep is delayed so startup/readiness are not blocked. Sweep errors are logged and the timer continues to the next interval; queue failures remain durable for retry and are visible through the read-only maintenance report.
+The selected Render Free Blueprint deliberately disables this timer because Free services cannot attach persistent disks and may discard local state on spin-down or restart. The timer remains fail-closed: startup only accepts it in production public mode with persistent storage required and DEBUG disabled. Keep Gunicorn at one worker in the durable topology where it is enabled. Free demo hosting does not promise scheduled guest retention.
 
 Tests cover the default-off state, production/persistent-storage configuration gates, timer start/stop, retry after a callback exception, an actual stale anonymous workspace deleted through the in-process worker, and the existing file cleanup path. The operator CLI remains available for other deployment topologies.
 
@@ -361,3 +361,12 @@ Exact validation: [GitHub Actions run #338](https://github.com/delulu-Subh/DataF
 ## Remaining production acceptance gates
 
 The GitHub Windows backup/restore and mocked encrypted-remote transfer checks validate the scripts, but do not constitute a production restore drill. A production owner must schedule backups in the persistent-storage environment, configure provider retention/versioning/access controls, perform an off-site restore drill, and record accepted RPO/RTO. The local parser/upload benchmarks and deterministic mutation campaign do not prove deployed capacity or coverage-guided fuzz coverage. Large-scale deployed load testing, coverage-guided fuzzing and independent penetration testing remain external release gates. The Pillow CVE-2026-137940 exception remains documented because the project does not invoke the affected ImageMath functionality; this is not a claim that the dependency is patched.
+
+
+## Render Free deployment profile — 2026-12-30
+
+The Render Blueprint in render.yaml is now a Free demo profile. It uses the free compute plan and intentionally omits persistent disks, Postgres, Key Value, background workers and cron jobs. It sets DATAFORGE_VOLATILE_STORAGE_WARNING=1 so every application page clearly warns that SQLite workspaces, uploads, analyses and reports may be lost on idle spin-down, restart or redeploy.
+
+The Free profile lowers upload, parser, spool, per-guest and service-wide resource ceilings for a 512 MB instance and keeps the application/job worker topology single-process. The persistent-storage guest-retention timer is disabled. These settings reduce resource pressure but do not make the filesystem durable or make the deployment appropriate for production data.
+
+Render's Free Postgres is not selected: it is limited to 1 GB, expires 30 days after creation and has no managed backups. The current Free deployment is therefore an evaluation/portfolio demo only. Live Render has not been reconfigured by this branch; PR review and an explicit deploy action are still required.
