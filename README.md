@@ -47,6 +47,8 @@ Upload parsing enforces configurable file-size, row, column, total-cell, field-s
 
 See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific behavior, defaults and operational caveats.
 
+For a bounded local CSV parser throughput check, use [Parser Load Benchmark](docs/PARSER_LOAD_BENCHMARK.md). It does not load-test a deployed web service.
+
 ## Backup and restore
 
 Windows operator scripts create verified ZIP snapshots of the SQLite/filesystem state, write SHA-256 sidecars, apply local retention, and validate archives before restore. Restore creates a verified pre-restore safety archive and rolls back both instance and reports directories if installation fails. See [Backup and Restore](docs/BACKUP_RESTORE.md). These scripts do not schedule backups or provide off-site storage.
