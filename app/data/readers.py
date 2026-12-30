@@ -2362,6 +2362,155 @@ def iter_json_frames(
         )
 
 
+def iter_columnar_frames(
+    path: str | Path,
+    extension: str,
+    *,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+    max_expanded_bytes: int,
+    columns: list[str],
+    chunk_size: int = 2_000,
+):
+    """Yield bounded Pandas chunks from Parquet or Arrow IPC/Feather V2."""
+    ext = str(extension).lower()
+    if ext not in {"parquet", "arrow", "feather"}:
+        raise DatasetReadError("Bounded columnar chunks support Parquet and Arrow IPC/Feather V2.")
+    if not isinstance(columns, list) or any(not isinstance(name, str) for name in columns):
+        raise DatasetReadError("Columnar profile columns must be a list of names.")
+    batch_size = _check_limit(chunk_size, "chunk-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    expanded_limit = _check_limit(max_expanded_bytes, "expanded-size")
+    source = Path(path)
+    try:
+        before = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect columnar source: {exc}") from exc
+    if file_limit is not None and before.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    signature = (
+        int(before.st_dev), int(before.st_ino), int(before.st_size),
+        int(before.st_mtime_ns), int(before.st_ctime_ns),
+    )
+
+    try:
+        import pyarrow as pa
+        if ext == "parquet":
+            import pyarrow.parquet as pq
+            parquet_file = pq.ParquetFile(source)
+            metadata = getattr(parquet_file, "metadata", None)
+            schema = getattr(parquet_file, "schema_arrow", None)
+            if metadata is None or schema is None:
+                raise DatasetPageUnsupported(
+                    "Parquet metadata is unavailable for bounded Data Explorer sorting."
+                )
+            total_rows = int(metadata.num_rows)
+            schema_columns = int(metadata.num_columns)
+            if column_limit is not None and schema_columns > column_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {column_limit:,} columns."
+                )
+            if row_limit is not None and total_rows > row_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {row_limit:,} rows."
+                )
+            if cell_limit is not None and total_rows * schema_columns > cell_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {cell_limit:,} cells."
+                )
+            expanded_bytes = sum(
+                int(metadata.row_group(index).total_byte_size)
+                for index in range(int(metadata.num_row_groups))
+            )
+            if expanded_limit is not None and expanded_bytes > expanded_limit:
+                raise DatasetReadError(
+                    f"Parquet data expands beyond the configured {expanded_limit:,}-byte safety limit."
+                )
+            expected_names = list(schema.names)
+            if expected_names != columns:
+                raise DatasetPageUnsupported(
+                    "The Parquet schema differs from the upload-time dataset profile."
+                )
+            batches = parquet_file.iter_batches(batch_size=batch_size)
+        else:
+            import pyarrow.dataset as ds
+            try:
+                arrow_dataset = ds.dataset(str(source), format="ipc")
+            except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    "Bounded Arrow sorting requires an Arrow IPC file or Feather V2 container."
+                ) from exc
+            schema = arrow_dataset.schema
+            schema_columns = int(getattr(schema, "num_fields", 0))
+            if column_limit is not None and schema_columns > column_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {column_limit:,} columns."
+                )
+            if list(schema.names) != columns:
+                raise DatasetPageUnsupported(
+                    "The Arrow IPC schema differs from the upload-time dataset profile."
+                )
+            scanner = arrow_dataset.scanner(batch_size=batch_size)
+            batches = scanner.to_batches()
+    except (DatasetReadError, DatasetPageUnsupported):
+        raise
+    except ImportError as exc:
+        raise DatasetReadError(
+            "Columnar bounded sorting requires the optional pyarrow package."
+        ) from exc
+    except Exception as exc:
+        raise DatasetReadError(f"Unable to initialize a bounded columnar scan: {exc}") from exc
+
+    rows_seen = 0
+    try:
+        for batch in batches:
+            next_rows = rows_seen + int(batch.num_rows)
+            if row_limit is not None and next_rows > row_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {row_limit:,} rows."
+                )
+            if cell_limit is not None and next_rows * schema_columns > cell_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {cell_limit:,} cells."
+                )
+            frame = batch.to_pandas()
+            if not isinstance(frame, pd.DataFrame):
+                raise DatasetReadError("Columnar batch conversion did not return a DataFrame.")
+            if list(frame.columns) != columns:
+                raise DatasetPageUnsupported(
+                    "A columnar batch differs from the upload-time dataset profile."
+                )
+            rows_seen = next_rows
+            yield frame
+    except (DatasetReadError, DatasetPageUnsupported):
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Unable to read bounded columnar chunks: {exc}") from exc
+
+    if rows_seen == 0:
+        raise DatasetReadError("The columnar dataset does not contain any data rows.")
+    if ext == "parquet" and rows_seen != total_rows:
+        raise DatasetReadError(
+            "Parquet row count changed between metadata inspection and batch scanning."
+        )
+    after = source.stat()
+    current_signature = (
+        int(after.st_dev), int(after.st_ino), int(after.st_size),
+        int(after.st_mtime_ns), int(after.st_ctime_ns),
+    )
+    if current_signature != signature:
+        raise DatasetReadError(
+            "Dataset contents changed while columnar batches were being prepared."
+        )
+
+
 def _read_parquet(
     path: Path,
     max_rows: int | None,
