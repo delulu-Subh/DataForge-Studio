@@ -62,6 +62,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
     app.config.setdefault("PUBLIC_API_REQUESTS_PER_MINUTE", 240)
     app.config.setdefault("MAX_DATASETS_PER_GUEST", 10)
     app.config.setdefault("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
+    app.config.setdefault("MAX_TOTAL_STORAGE_BYTES", 10 * 1024 * 1024 * 1024)
     app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
     app.config.setdefault("GUEST_RETENTION_DAYS", 30)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
