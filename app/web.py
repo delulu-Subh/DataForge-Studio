@@ -268,6 +268,7 @@ def _read_dataset_json_sorted_page(
     ) as workspace:
         intermediate = Path(workspace) / "normalized.csv"
         wrote_header = False
+        current_size = 0
         source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
         with intermediate.open("w", encoding="utf-8", newline="") as output:
             for chunk in iter_json_frames(
@@ -292,20 +293,15 @@ def _read_dataset_json_sorted_page(
                     raise DatasetSortUnsupported(
                         "Nested JSON values cannot be round-tripped through the scalar sort index."
                     )
-                chunk.to_csv(output, index=False, header=not wrote_header)
+                current_size = _write_bounded_frame_csv(
+                    output,
+                    chunk,
+                    include_header=not wrote_header,
+                    current_size=current_size,
+                    max_bytes=max_spool_bytes,
+                    label="The normalized JSON sort file",
+                )
                 wrote_header = True
-                output.flush()
-                try:
-                    current_size = intermediate.stat().st_size
-                except OSError as exc:
-                    raise DatasetReadError(
-                        f"Unable to inspect the temporary JSON sort file: {exc}"
-                    ) from exc
-                if current_size > max_spool_bytes:
-                    raise DatasetReadError(
-                        "The normalized JSON sort file exceeded the configured "
-                        f"{max_spool_bytes:,}-byte temporary limit."
-                    )
 
         if not wrote_header:
             raise DatasetReadError("The JSON dataset does not contain any data records.")
@@ -381,6 +377,7 @@ def _iter_dataset_json_sorted_export(
         with workspace_context as workspace:
             intermediate = Path(workspace) / "normalized.csv"
             wrote_header = False
+            current_size = 0
             source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
             with intermediate.open("w", encoding="utf-8", newline="") as output:
                 for chunk in iter_json_frames(
@@ -407,18 +404,15 @@ def _iter_dataset_json_sorted_export(
                         raise DatasetSortUnsupported(
                             "Nested JSON values cannot be streamed through the scalar sort index."
                         )
-                    chunk.to_csv(
+                    current_size = _write_bounded_frame_csv(
                         output,
-                        index=False,
-                        header=not wrote_header,
+                        chunk,
+                        include_header=not wrote_header,
+                        current_size=current_size,
+                        max_bytes=max_spool_bytes,
+                        label="The normalized JSON export",
                     )
                     wrote_header = True
-                    output.flush()
-                    if intermediate.stat().st_size > max_spool_bytes:
-                        raise DatasetReadError(
-                            "The normalized JSON export exceeded the configured "
-                            f"{max_spool_bytes:,}-byte temporary limit."
-                        )
             if not wrote_header:
                 raise DatasetReadError(
                     "The JSON dataset does not contain any data records."
@@ -480,6 +474,7 @@ def _read_dataset_columnar_sorted_page(
     ) as workspace:
         intermediate = Path(workspace) / "normalized.csv"
         wrote_header = False
+        current_size = 0
         source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
         with intermediate.open("w", encoding="utf-8", newline="") as output:
             for chunk in iter_columnar_frames(
@@ -531,14 +526,15 @@ def _read_dataset_columnar_sorted_page(
                     raise DatasetSortUnsupported(
                         "Nested columnar values cannot be round-tripped through the scalar sort index."
                     )
-                normalized.to_csv(output, index=False, header=not wrote_header)
+                current_size = _write_bounded_frame_csv(
+                    output,
+                    normalized,
+                    include_header=not wrote_header,
+                    current_size=current_size,
+                    max_bytes=max_spool_bytes,
+                    label="The normalized columnar sort file",
+                )
                 wrote_header = True
-                output.flush()
-                if intermediate.stat().st_size > max_spool_bytes:
-                    raise DatasetReadError(
-                        "The normalized columnar sort file exceeded the configured "
-                        f"{max_spool_bytes:,}-byte temporary limit."
-                    )
         if not wrote_header:
             raise DatasetReadError("The columnar dataset does not contain any data rows.")
 
@@ -611,6 +607,7 @@ def _iter_dataset_columnar_sorted_export(
         ) as workspace:
             intermediate = Path(workspace) / "normalized.csv"
             wrote_header = False
+            current_size = 0
             source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
             with intermediate.open("w", encoding="utf-8", newline="") as output:
                 for chunk in iter_columnar_frames(
@@ -662,18 +659,15 @@ def _iter_dataset_columnar_sorted_export(
                         raise DatasetSortUnsupported(
                             "Nested columnar values cannot be streamed through the scalar sort index."
                         )
-                    normalized.to_csv(
+                    current_size = _write_bounded_frame_csv(
                         output,
-                        index=False,
-                        header=not wrote_header,
+                        normalized,
+                        include_header=not wrote_header,
+                        current_size=current_size,
+                        max_bytes=max_spool_bytes,
+                        label="The normalized columnar export",
                     )
                     wrote_header = True
-                    output.flush()
-                    if intermediate.stat().st_size > max_spool_bytes:
-                        raise DatasetReadError(
-                            "The normalized columnar export exceeded the configured "
-                            f"{max_spool_bytes:,}-byte temporary limit."
-                        )
             if not wrote_header:
                 raise DatasetReadError(
                     "The columnar dataset does not contain any data rows."
@@ -706,6 +700,27 @@ def _iter_dataset_columnar_sorted_export(
     return generate()
 
 
+def _write_bounded_frame_csv(
+    output,
+    frame,
+    *,
+    include_header,
+    current_size,
+    max_bytes,
+    label,
+):
+    """Serialize one bounded DataFrame chunk without crossing a disk-spool cap."""
+    serialized = frame.to_csv(index=False, header=include_header)
+    serialized_size = len(serialized.encode("utf-8"))
+    next_size = current_size + serialized_size
+    if next_size > max_bytes:
+        raise DatasetReadError(
+            f"{label} would exceed the configured {max_bytes:,}-byte temporary limit."
+        )
+    output.write(serialized)
+    return next_size
+
+
 def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filters):
     """Materialize filtered CSV output only on a capped temporary disk spool."""
     from .exports import iter_frame_csv
@@ -723,8 +738,20 @@ def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filte
     )
     spool_path = Path(temporary.name) / "export.csv"
     header_written = False
+    spool_size = 0
     try:
         with spool_path.open("wb") as output:
+            def write_spool_chunk(chunk):
+                nonlocal spool_size
+                next_size = spool_size + len(chunk)
+                if next_size > max_spool_bytes:
+                    raise DatasetReadError(
+                        "The streamed export would exceed the configured "
+                        f"{max_spool_bytes:,}-byte temporary limit."
+                    )
+                output.write(chunk)
+                spool_size = next_size
+
             for frame in frames:
                 filtered = _filter_explorer_chunk(frame, query, requested_filters)
                 if not isinstance(filtered, pd.DataFrame):
@@ -738,27 +765,15 @@ def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filte
                     include_bom=not header_written,
                     include_header=not header_written,
                 ):
-                    output.write(chunk)
+                    write_spool_chunk(chunk)
                 header_written = True
-                output.flush()
-                if spool_path.stat().st_size > max_spool_bytes:
-                    raise DatasetReadError(
-                        "The streamed export exceeded the configured "
-                        f"{max_spool_bytes:,}-byte temporary limit."
-                    )
             if not header_written:
                 for chunk in iter_frame_csv(
                     pd.DataFrame(columns=columns),
                     include_bom=True,
                     include_header=True,
                 ):
-                    output.write(chunk)
-                output.flush()
-                if spool_path.stat().st_size > max_spool_bytes:
-                    raise DatasetReadError(
-                        "The streamed export exceeded the configured "
-                        f"{max_spool_bytes:,}-byte temporary limit."
-                    )
+                    write_spool_chunk(chunk)
     except Exception:
         temporary.cleanup()
         raise
@@ -814,6 +829,7 @@ def _read_dataset_excel_sorted_page(
     ) as workspace:
         intermediate = Path(workspace) / "normalized.csv"
         wrote_header = False
+        current_size = 0
         source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
         with intermediate.open("w", encoding="utf-8", newline="") as output:
             for chunk in iter_excel_frames(
@@ -838,14 +854,15 @@ def _read_dataset_excel_sorted_page(
                     raise DatasetSortUnsupported(
                         "Nested worksheet values cannot be round-tripped through the scalar sort index."
                     )
-                chunk.to_csv(output, index=False, header=not wrote_header)
+                current_size = _write_bounded_frame_csv(
+                    output,
+                    chunk,
+                    include_header=not wrote_header,
+                    current_size=current_size,
+                    max_bytes=max_spool_bytes,
+                    label="The normalized Excel sort file",
+                )
                 wrote_header = True
-                output.flush()
-                if intermediate.stat().st_size > max_spool_bytes:
-                    raise DatasetReadError(
-                        "The normalized Excel sort file exceeded the configured "
-                        f"{max_spool_bytes:,}-byte temporary limit."
-                    )
         if not wrote_header:
             raise DatasetReadError("The Excel worksheet does not contain any data records.")
         page_frame, total_rows = read_csv_sorted_page(
@@ -915,6 +932,7 @@ def _iter_dataset_excel_sorted_export(
         ) as workspace:
             intermediate = Path(workspace) / "normalized.csv"
             wrote_header = False
+            current_size = 0
             source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
             with intermediate.open("w", encoding="utf-8", newline="") as output:
                 for chunk in iter_excel_frames(
@@ -945,18 +963,15 @@ def _iter_dataset_excel_sorted_export(
                         raise DatasetSortUnsupported(
                             "Nested worksheet values cannot be streamed through the scalar sort index."
                         )
-                    chunk.to_csv(
+                    current_size = _write_bounded_frame_csv(
                         output,
-                        index=False,
-                        header=not wrote_header,
+                        chunk,
+                        include_header=not wrote_header,
+                        current_size=current_size,
+                        max_bytes=max_spool_bytes,
+                        label="The normalized Excel export",
                     )
                     wrote_header = True
-                    output.flush()
-                    if intermediate.stat().st_size > max_spool_bytes:
-                        raise DatasetReadError(
-                            "The normalized Excel export exceeded the configured "
-                            f"{max_spool_bytes:,}-byte temporary limit."
-                        )
             if not wrote_header:
                 raise DatasetReadError(
                     "The Excel worksheet does not contain any data records."
