@@ -797,3 +797,63 @@ def test_xlsx_preview_and_unfiltered_records_use_bounded_page_reader(
     assert records.status_code == 200, records.get_json()
     assert records.get_json()["rows"] == preview.get_json()["rows"]
     assert records.get_json()["total_rows"] == 3
+
+
+
+@pytest.mark.parametrize("extension,reader_name", [
+    ("parquet", "read_parquet_page"),
+    ("arrow", "read_ipc_page"),
+])
+def test_columnar_records_apply_search_and_filters_with_bounded_pages(
+    web_app, monkeypatch, extension, reader_name
+):
+    import pandas as pd
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+    original_repo_factory = __import__("app.web", fromlist=["repo"]).repo
+    observed = []
+
+    def columnar_repo_factory():
+        repository = original_repo_factory()
+
+        class ColumnarRepository:
+            def get_dataset(self, identifier):
+                item = repository.get_dataset(identifier)
+                if item is not None:
+                    item["extension"] = extension
+                return item
+
+        return ColumnarRepository()
+
+    def bounded_reader(path, **kwargs):
+        observed.append(kwargs)
+        frame = pd.DataFrame({
+            "Region": ["East", "West", "East", "North"],
+            "Amount": [10, 20, 30, 40],
+        })
+        filtered = kwargs["transform"](frame)
+        start = kwargs["offset"]
+        limit = kwargs["limit"]
+        return filtered.iloc[start:start + limit].copy(), len(filtered)
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Columnar search/filter should use bounded record batches.")
+
+    monkeypatch.setattr("app.web.repo", columnar_repo_factory)
+    monkeypatch.setattr(f"app.web.{reader_name}", bounded_reader)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({"q": "East", "filters": filters, "offset": 0, "limit": 5})
+    response = client.get(f"/api/v1/datasets/{dataset_id}/records?{query}")
+    assert response.status_code == 200, response.get_json()
+    payload = response.get_json()
+    assert [row["Region"] for row in payload["rows"]] == ["East"]
+    assert [row["Amount"] for row in payload["rows"]] == [30]
+    assert payload["total_rows"] == 1
+    assert len(observed) == 1

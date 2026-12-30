@@ -2130,8 +2130,9 @@ def read_parquet_page(
     max_total_cells: int | None,
     max_file_bytes: int | None,
     max_expanded_bytes: int,
+    transform=None,
 ) -> tuple[pd.DataFrame, int]:
-    """Read a Parquet preview page from bounded Arrow batches after metadata preflight."""
+    """Read a Parquet preview or filtered page from bounded Arrow batches after metadata preflight."""
     if isinstance(offset, bool) or int(offset) < 0:
         raise DatasetReadError("Page offset must be a non-negative integer.")
     page_offset = int(offset)
@@ -2200,24 +2201,48 @@ def read_parquet_page(
 
         batch_size = 2_000
         page_end = page_offset + page_limit
-        row_cursor = 0
-        selected_batches: list[Any] = []
-        for batch in parquet_file.iter_batches(batch_size=batch_size):
-            batch_rows = int(batch.num_rows)
-            batch_end = row_cursor + batch_rows
-            if batch_end > page_offset and row_cursor < page_end:
-                slice_start = max(0, page_offset - row_cursor)
-                slice_end = min(batch_rows, page_end - row_cursor)
-                if slice_end > slice_start:
-                    selected_batches.append(
-                        batch.slice(slice_start, slice_end - slice_start)
-                    )
-            row_cursor = batch_end
-            if row_cursor >= page_end:
-                break
-
-        table = pa.Table.from_batches(selected_batches, schema=schema)
-        frame = table.to_pandas()
+        if transform is None:
+            row_cursor = 0
+            selected_batches: list[Any] = []
+            for batch in parquet_file.iter_batches(batch_size=batch_size):
+                batch_rows = int(batch.num_rows)
+                batch_end = row_cursor + batch_rows
+                if batch_end > page_offset and row_cursor < page_end:
+                    slice_start = max(0, page_offset - row_cursor)
+                    slice_end = min(batch_rows, page_end - row_cursor)
+                    if slice_end > slice_start:
+                        selected_batches.append(
+                            batch.slice(slice_start, slice_end - slice_start)
+                        )
+                row_cursor = batch_end
+                if row_cursor >= page_end:
+                    break
+            table = pa.Table.from_batches(selected_batches, schema=schema)
+            frame = table.to_pandas()
+            result_rows = total_rows
+        else:
+            matched_rows = 0
+            selected_parts: list[pd.DataFrame] = []
+            for batch in parquet_file.iter_batches(batch_size=batch_size):
+                chunk = batch.to_pandas()
+                filtered = transform(chunk)
+                if not isinstance(filtered, pd.DataFrame):
+                    raise DatasetReadError("Data Explorer filter did not return a DataFrame.")
+                filtered_end = matched_rows + len(filtered)
+                if filtered_end > page_offset and matched_rows < page_end:
+                    slice_start = max(0, page_offset - matched_rows)
+                    slice_end = min(len(filtered), page_end - matched_rows)
+                    if slice_end > slice_start:
+                        selected_parts.append(
+                            filtered.iloc[slice_start:slice_end].copy()
+                        )
+                matched_rows = filtered_end
+            frame = (
+                pd.concat(selected_parts, ignore_index=True)
+                if selected_parts
+                else pd.DataFrame(columns=schema.names)
+            )
+            result_rows = matched_rows
 
         current_stat = source.stat()
         current_signature = (
@@ -2231,10 +2256,12 @@ def read_parquet_page(
             raise DatasetReadError(
                 "Dataset contents changed while the Parquet page was being prepared."
             )
-        return frame, total_rows
+        return frame, result_rows
     except DatasetReadError:
         raise
     except Exception as exc:
+        if exc.__class__.__name__ == "AnalysisError":
+            raise
         raise DatasetReadError(f"Could not read a bounded Parquet page: {exc}") from exc
 
 
@@ -2248,6 +2275,7 @@ def read_ipc_page(
     max_columns: int | None,
     max_total_cells: int | None,
     max_file_bytes: int | None,
+    transform=None,
 ) -> tuple[pd.DataFrame, int]:
     """Read an Arrow IPC file/Feather V2 page from bounded scanner batches.
 
@@ -2328,6 +2356,8 @@ def read_ipc_page(
     row_cursor = 0
     page_end = page_offset + page_limit
     selected_batches: list[Any] = []
+    selected_parts: list[pd.DataFrame] = []
+    matched_rows = 0
     try:
         for batch in batches:
             batch_rows = int(batch.num_rows)
@@ -2341,18 +2371,42 @@ def read_ipc_page(
                     f"Dataset exceeds the configured limit of {cell_limit:,} cells."
                 )
 
-            if batch_end > page_offset and row_cursor < page_end:
-                slice_start = max(0, page_offset - row_cursor)
-                slice_end = min(batch_rows, page_end - row_cursor)
-                if slice_end > slice_start:
-                    selected_batches.append(
-                        batch.slice(slice_start, slice_end - slice_start)
-                    )
+            if transform is None:
+                if batch_end > page_offset and row_cursor < page_end:
+                    slice_start = max(0, page_offset - row_cursor)
+                    slice_end = min(batch_rows, page_end - row_cursor)
+                    if slice_end > slice_start:
+                        selected_batches.append(
+                            batch.slice(slice_start, slice_end - slice_start)
+                        )
+            else:
+                chunk = batch.to_pandas()
+                filtered = transform(chunk)
+                if not isinstance(filtered, pd.DataFrame):
+                    raise DatasetReadError("Data Explorer filter did not return a DataFrame.")
+                filtered_end = matched_rows + len(filtered)
+                if filtered_end > page_offset and matched_rows < page_end:
+                    slice_start = max(0, page_offset - matched_rows)
+                    slice_end = min(len(filtered), page_end - matched_rows)
+                    if slice_end > slice_start:
+                        selected_parts.append(
+                            filtered.iloc[slice_start:slice_end].copy()
+                        )
+                matched_rows = filtered_end
 
             row_cursor = batch_end
 
-        table = pa.Table.from_batches(selected_batches, schema=schema)
-        frame = table.to_pandas()
+        if transform is None:
+            table = pa.Table.from_batches(selected_batches, schema=schema)
+            frame = table.to_pandas()
+            result_rows = row_cursor
+        else:
+            frame = (
+                pd.concat(selected_parts, ignore_index=True)
+                if selected_parts
+                else pd.DataFrame(columns=schema.names)
+            )
+            result_rows = matched_rows
         after = source.stat()
         current_signature = (
             int(after.st_dev),
@@ -2365,10 +2419,12 @@ def read_ipc_page(
             raise DatasetReadError(
                 "Dataset contents changed while the Arrow IPC page was being prepared."
             )
-        return frame, row_cursor
+        return frame, result_rows
     except DatasetReadError:
         raise
     except Exception as exc:
+        if exc.__class__.__name__ == "AnalysisError":
+            raise
         raise DatasetReadError(f"Could not read a bounded Arrow IPC page: {exc}") from exc
 
 def _read_ipc(
