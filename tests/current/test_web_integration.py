@@ -560,6 +560,8 @@ def test_csv_data_explorer_text_sorted_export_streams_without_full_dataframe(
 def test_parquet_preview_and_unfiltered_records_use_bounded_page_reader(
     web_app, monkeypatch
 ):
+    import pandas as pd
+
     client = web_app.test_client()
     uploaded = upload_sales(client)
     dataset_id = uploaded["id"]
