@@ -1,7 +1,7 @@
 import hashlib
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
  is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
  session_version TEXT NOT NULL DEFAULT '1',
  created_at TEXT NOT NULL,
- last_login_at TEXT
+ last_login_at TEXT,
+ last_seen_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_provider_subject
  ON users(auth_provider, auth_subject) WHERE auth_subject IS NOT NULL;
@@ -27,6 +28,32 @@ CREATE TABLE IF NOT EXISTS auth_login_throttles (
  window_started_at TEXT NOT NULL,
  locked_until TEXT
 );
+CREATE TABLE IF NOT EXISTS auth_login_ip_throttles (
+ ip_hash TEXT PRIMARY KEY,
+ failures INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL,
+ locked_until TEXT
+);
+CREATE TABLE IF NOT EXISTS public_guest_issuance (
+ ip_hash TEXT PRIMARY KEY,
+ issued_count INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS public_api_throttles (
+ ip_hash TEXT PRIMARY KEY,
+ request_count INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pending_file_cleanup (
+ id TEXT PRIMARY KEY,
+ path_key TEXT NOT NULL CHECK(path_key IN ('uploads','reports','runs')),
+ relative_path TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_pending_file_cleanup_created
+ ON pending_file_cleanup(created_at,id);
 CREATE TABLE IF NOT EXISTS datasets (
  id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
  filename TEXT NOT NULL, stored_name TEXT NOT NULL,
@@ -97,6 +124,7 @@ def init_db(path):
             _add_column_if_missing(conn, "jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             _add_column_if_missing(conn, "jobs", "started_at", "TEXT")
             _add_column_if_missing(conn, "jobs", "finished_at", "TEXT")
+            _add_column_if_missing(conn, "users", "last_seen_at", "TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_datasets_owner_created "
                 "ON datasets(owner_id, created_at DESC, id DESC)"
@@ -130,11 +158,15 @@ def connect(path):
         conn.close()
 
 
-def ensure_public_guest(path, guest_user_id):
-    """Create a browser-session guest principal for anonymous public access.
+class PublicGuestRateLimitError(Exception):
+    """Raised when an IP exceeds the anonymous workspace issuance limit."""
 
-    The caller supplies a random ID kept only in Flask's signed session cookie.
-    Guest principals use a non-login auth provider and are always owner-scoped.
+
+def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
+    """Create a browser-session guest principal with bounded issuance per IP.
+
+    Existing session principals do not consume issuance quota. The SQLite
+    transaction serializes concurrent first-time guest creation across workers.
     """
     guest_user_id = str(guest_user_id or "").strip().lower()
     token = guest_user_id.removeprefix("guest_")
@@ -147,14 +179,102 @@ def ensure_public_guest(path, guest_user_id):
 
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     email = f"guest-{digest}@anonymous.dataforge.invalid"
+    ip_hash = hashlib.sha256(str(remote_addr or "unknown").encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    cutoff_text = (now - timedelta(hours=1)).isoformat()
+
     with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        # Keep the limiter table bounded as old client windows expire.
         conn.execute(
-            """INSERT OR IGNORE INTO users
-               (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
-               VALUES(?,?,?,'anonymous',?,'member',1,?)""",
-            (guest_user_id, email, "Anonymous visitor", digest, now_iso()),
+            "DELETE FROM public_guest_issuance WHERE window_started_at < ?",
+            (cutoff_text,),
         )
+        existing = conn.execute("SELECT id FROM users WHERE id=?", (guest_user_id,)).fetchone()
+        if not existing:
+            bucket = conn.execute(
+                "SELECT issued_count, window_started_at FROM public_guest_issuance WHERE ip_hash=?",
+                (ip_hash,),
+            ).fetchone()
+            if bucket and bucket["window_started_at"] >= cutoff_text:
+                if int(bucket["issued_count"]) >= max(1, int(max_per_hour)):
+                    raise PublicGuestRateLimitError(
+                        "Anonymous workspace creation limit reached. Try again later."
+                    )
+                conn.execute(
+                    "UPDATE public_guest_issuance SET issued_count=issued_count+1 WHERE ip_hash=?",
+                    (ip_hash,),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO public_guest_issuance(ip_hash,issued_count,window_started_at)
+                       VALUES(?,1,?) ON CONFLICT(ip_hash) DO UPDATE SET
+                       issued_count=1,window_started_at=excluded.window_started_at""",
+                    (ip_hash, now_text),
+                )
+            conn.execute(
+                """INSERT OR IGNORE INTO users
+                   (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at,last_seen_at)
+                   VALUES(?,?,?,'anonymous',?,'member',1,?,?)""",
+                (guest_user_id, email, "Anonymous visitor", digest, now_text, now_text),
+            )
+        else:
+            seen_before = (now - timedelta(minutes=15)).isoformat()
+            conn.execute(
+                """UPDATE users SET last_seen_at=?
+                   WHERE id=? AND auth_provider='anonymous'
+                   AND (last_seen_at IS NULL OR last_seen_at < ?)""",
+                (now_text, guest_user_id, seen_before),
+            )
     return guest_user_id
+
+class PublicApiRateLimitError(Exception):
+    """Raised when a public client exceeds its API request budget."""
+
+
+def check_public_api_rate_limit(path, remote_addr=None, max_requests_per_minute=240):
+    """Atomically enforce a fixed one-minute API budget for a public client IP."""
+    try:
+        limit = int(max_requests_per_minute)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_requests_per_minute must be a positive integer.") from exc
+    if isinstance(max_requests_per_minute, bool) or limit < 1:
+        raise ValueError("max_requests_per_minute must be a positive integer.")
+
+    ip_hash = hashlib.sha256(str(remote_addr or "unknown").encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    cutoff_text = (now - timedelta(seconds=60)).isoformat()
+
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM public_api_throttles WHERE window_started_at < ?",
+            (cutoff_text,),
+        )
+        row = conn.execute(
+            "SELECT request_count,window_started_at FROM public_api_throttles WHERE ip_hash=?",
+            (ip_hash,),
+        ).fetchone()
+        if row and row["window_started_at"] >= cutoff_text:
+            count = int(row["request_count"])
+            if count >= limit:
+                raise PublicApiRateLimitError(
+                    "Public API request limit reached. Retry after the current minute."
+                )
+            conn.execute(
+                "UPDATE public_api_throttles SET request_count=request_count+1 WHERE ip_hash=?",
+                (ip_hash,),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO public_api_throttles(ip_hash,request_count,window_started_at)
+                   VALUES(?,1,?) ON CONFLICT(ip_hash) DO UPDATE SET
+                   request_count=1,window_started_at=excluded.window_started_at""",
+                (ip_hash, now_text),
+            )
+        return True
 
 
 def ensure_basic_user(path, username):

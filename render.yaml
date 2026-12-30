@@ -1,35 +1,23 @@
-# Render Blueprint for DataForge Studio.
-# SQLite and uploaded files require persistent single-instance storage.
+# Free Render configuration for DataForge Studio.
+# This is a non-durable demo: Render Free uses an ephemeral filesystem.
+# Do not use it for important, confidential, or production customer data.
 services:
   - type: web
-    name: dataforge-studio
+    name: Dataforge-Studio
     runtime: python
     region: singapore
-    plan: 0.5c-512mb
+    plan: free
 
     buildCommand: pip install -r requirements-render.txt
     startCommand: gunicorn --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120 wsgi:app
     healthCheckPath: /ready
 
+    # Keep changes deliberate. This file does not auto-deploy each Git push.
     autoDeployTrigger: 'off'
-
-    disk:
-      name: dataforge-instance
-      mountPath: /var/data
-      sizeGB: 1
 
     envVars:
       - key: DATAFORGE_ENV
         value: production
-
-      - key: DATAFORGE_INSTANCE_DIR
-        value: /var/data/instance
-
-      # Fail closed when the persistent disk is not attached.
-      - key: DATAFORGE_PERSISTENT_STORAGE_ROOT
-        value: /var/data
-      - key: DATAFORGE_REQUIRE_PERSISTENT_STORAGE
-        value: "1"
 
       - key: DATAFORGE_SECRET_KEY
         generateValue: true
@@ -37,36 +25,70 @@ services:
       - key: DATAFORGE_ACCESS_MODE
         value: public
 
+      # All workspace files and SQLite state are on Render's ephemeral filesystem.
+      - key: DATAFORGE_VOLATILE_STORAGE_WARNING
+        value: "1"
+
       # Unauthenticated GET /ready is exclusively for Render probes.
       - key: DATAFORGE_HEALTHCHECK_AUTH_EXEMPT
         value: "1"
       - key: DATAFORGE_COOKIE_SECURE
         value: "1"
-
       - key: DATAFORGE_CSRF_ENABLED
         value: "1"
-
       - key: DATAFORGE_DEBUG
         value: "0"
-
       - key: DATAFORGE_TRUSTED_PROXY_COUNT
         value: "1"
-
       - key: DATAFORGE_USE_PROXY_FIX
         value: "1"
 
-      # 26 MiB total request cap allows approximately 25 MiB for the file plus multipart overhead.
+      # Conservative resource bounds for a 512 MB Free instance.
       - key: DATAFORGE_MAX_UPLOAD_BYTES
-        value: "27262976"
-
+        value: "10485760"
+      - key: DATAFORGE_MAX_SORTED_EXPORT_SPOOL_BYTES
+        value: "67108864"
       - key: DATAFORGE_MAX_ROWS
-        value: "100000"
+        value: "50000"
+      - key: DATAFORGE_MAX_COLUMNS
+        value: "100"
+      - key: DATAFORGE_MAX_TOTAL_CELLS
+        value: "500000"
+      - key: DATAFORGE_MAX_FIELD_CHARS
+        value: "262144"
+      - key: DATAFORGE_MAX_RECORD_BYTES
+        value: "1048576"
+      - key: DATAFORGE_MAX_ARCHIVE_ENTRIES
+        value: "1000"
+      - key: DATAFORGE_MAX_EXPANDED_BYTES
+        value: "67108864"
+      - key: DATAFORGE_MAX_COMPRESSION_RATIO
+        value: "250"
 
+      - key: DATAFORGE_PUBLIC_GUEST_CREATIONS_PER_HOUR
+        value: "10"
+      - key: DATAFORGE_PUBLIC_API_REQUESTS_PER_MINUTE
+        value: "120"
+      - key: DATAFORGE_MAX_DATASETS_PER_GUEST
+        value: "5"
+      - key: DATAFORGE_MAX_STORAGE_BYTES_PER_GUEST
+        value: "33554432"
+      - key: DATAFORGE_MAX_TOTAL_STORAGE_BYTES
+        value: "134217728"
+      - key: DATAFORGE_MAX_ANALYSIS_RUNS_PER_GUEST
+        value: "10"
+      - key: DATAFORGE_MAX_TOTAL_ANALYSIS_RUNS
+        value: "100"
+      - key: DATAFORGE_GUEST_RETENTION_DAYS
+        value: "30"
+
+      # Free hosting has no persistent volume; do not start the persistent-disk
+      # maintenance timer or claim durable guest retention.
+      - key: DATAFORGE_MAINTENANCE_WORKER_ENABLED
+        value: "0"
       - key: DATAFORGE_MAX_ACTIVE_JOBS
         value: "1"
-
       - key: DATAFORGE_JOB_WORKERS
         value: "1"
-
       - key: DATAFORGE_JOB_TIMEOUT_SECONDS
-        value: "900"
+        value: "600"

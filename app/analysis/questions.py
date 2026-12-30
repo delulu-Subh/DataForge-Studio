@@ -15,6 +15,16 @@ def answer_supported_question(question, frame, numeric_columns, categorical_colu
     numeric = _mentioned_columns(text, numeric_columns)
     categorical = _mentioned_columns(text, categorical_columns)
     dates = _mentioned_columns(text, datetime_columns)
+    date_trend_terms = (
+        "trend", "over time", "daily", "day", "weekly", "week",
+        "monthly", "month", "yearly", "annual", "annually", "year", "changed",
+    )
+    if not dates and len(datetime_columns) == 1 and any(
+        term in text for term in date_trend_terms
+    ):
+        # A sole date column is an unambiguous choice for an explicit time-trend
+        # question; multiple date columns must still be named by the user.
+        dates = list(datetime_columns)
 
     relation_terms = ("related", "relationship", "correlation", "correlate", "associated")
     if any(term in text for term in relation_terms):
@@ -47,15 +57,35 @@ def answer_supported_question(question, frame, numeric_columns, categorical_colu
             direction = "highest" if descending else "lowest"
             return {"supported": True, "question": question, "method": f"Group {metric} comparison", "answer": f"{label} has the {direction} {metric} {measure} among the selected {group_col} groups ({result_value:,.4g}).", "evidence": {"group_column": group_col, "group_value": label, "measure": measure, "metric": metric, "value": result_value, "group_count": int(len(grouped)), "sample_size": int(frame[[group_col, measure]].dropna().shape[0])}, "limitations": ["This comparison is descriptive and depends on the selected measure and grouping."]}
 
-    if dates and numeric and any(term in text for term in ("trend", "over time", "monthly", "month", "year", "changed")):
+    if dates and numeric and any(term in text for term in ("trend", "over time", "monthly", "month", "year", "weekly", "week", "daily", "day", "changed")):
         date_col, measure = dates[0], numeric[0]
         dates_parsed = pd.to_datetime(frame[date_col], errors="coerce", format="mixed")
         valid = dates_parsed.notna()
         if valid.sum() < 2:
             return _unsupported(question, "The selected date column contains fewer than two valid timestamps.")
-        temp = pd.DataFrame({"period": dates_parsed.loc[valid].dt.to_period("M").astype(str), "value": pd.to_numeric(frame.loc[valid, measure], errors="coerce")}).dropna()
+        if any(term in text for term in ("daily", "day")):
+            granularity, frequency = "daily", "D"
+        elif any(term in text for term in ("weekly", "week")):
+            granularity, frequency = "weekly", "W"
+        elif any(term in text for term in ("yearly", "annual", "annually", "year")) and not any(term in text for term in ("monthly", "month")):
+            granularity, frequency = "yearly", "Y"
+        else:
+            granularity, frequency = "monthly", "M"
+        temp = pd.DataFrame({
+            "period": dates_parsed.loc[valid].dt.to_period(frequency).astype(str),
+            "value": pd.to_numeric(frame.loc[valid, measure], errors="coerce"),
+        }).dropna()
         grouped = temp.groupby("period")["value"].sum().sort_index()
-        return {"supported": True, "question": question, "method": "Monthly historical aggregation", "answer": f"The analysis calculated monthly totals for {measure} across {len(grouped)} observed periods. The first period is {grouped.index[0]} ({grouped.iloc[0]:,.4g}) and the latest is {grouped.index[-1]} ({grouped.iloc[-1]:,.4g}). This is historical description, not a forecast.", "evidence": {"date_column": date_col, "measure": measure, "period_count": int(len(grouped)), "first_period": grouped.index[0], "first_total": float(grouped.iloc[0]), "last_period": grouped.index[-1], "last_total": float(grouped.iloc[-1])}, "limitations": ["Historical aggregation does not forecast future values."]}
+        if grouped.empty:
+            return _unsupported(question, "No valid numeric observations remain for the selected date and measure columns.")
+        return {
+            "supported": True,
+            "question": question,
+            "method": f"{granularity.title()} historical aggregation",
+            "answer": f"The analysis calculated {granularity} totals for {measure} across {len(grouped)} observed periods. The first period is {grouped.index[0]} ({grouped.iloc[0]:,.4g}) and the latest is {grouped.index[-1]} ({grouped.iloc[-1]:,.4g}). This is historical description, not a forecast.",
+            "evidence": {"date_column": date_col, "measure": measure, "granularity": granularity, "period_count": int(len(grouped)), "first_period": grouped.index[0], "first_total": float(grouped.iloc[0]), "last_period": grouped.index[-1], "last_total": float(grouped.iloc[-1])},
+            "limitations": ["Historical aggregation does not forecast future values."],
+        }
 
     return _unsupported(question, "The question could not be mapped confidently to a supported calculation. Select the relevant columns and use a supported comparison, aggregation, relationship or historical-analysis question.")
 

@@ -126,9 +126,18 @@ class JobManager:
         # The SQLite transaction counts and inserts the queued row under an
         # IMMEDIATE write lock. The queued row is the durable capacity
         # reservation and is visible to other app processes before dispatch.
+        public_quotas = str(self.app.config.get("ACCESS_MODE", "local")).lower() == "public"
         self.repository.create_job(
             job,
             max_active_jobs=self.app.config["MAX_ACTIVE_JOBS"],
+            max_analysis_runs=(
+                self.app.config.get("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
+                if public_quotas else None
+            ),
+            max_total_analysis_runs=(
+                self.app.config.get("MAX_TOTAL_ANALYSIS_RUNS", 10_000)
+                if public_quotas else None
+            ),
         )
         try:
             self.executor.submit(self._execute_analysis, job_id, dataset_id, config)
@@ -185,6 +194,20 @@ class JobManager:
                     source_path,
                     dataset["extension"],
                     max_rows=current_app.config["MAX_ROWS"],
+                    max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                    max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                    max_file_bytes=current_app.config.get(
+                        "MAX_CONTENT_LENGTH", 250 * 1024 * 1024
+                    ),
+                    max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                    max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                    max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+                    max_expanded_bytes=current_app.config.get(
+                        "MAX_EXPANDED_BYTES", 268_435_456
+                    ),
+                    max_compression_ratio=current_app.config.get(
+                        "MAX_COMPRESSION_RATIO", 1_000
+                    ),
                 )
                 self._check_job_control(repo, job_id)
                 repo.update_job(job_id, progress=25, stage="profiling_and_analysis")

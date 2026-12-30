@@ -2034,3 +2034,31 @@ select option { background: #151210; color: var(--fg); }
   .analysis-job-actions { width:100%; }
   .analysis-job-actions button { flex:1 1 auto; }
 }
+
+
+/* Persistent notice for free hosted demos using an ephemeral filesystem. */
+.deployment-storage-warning {
+  margin: 12px 22px 0;
+  padding: 12px 15px;
+  border: 1px solid rgba(231,189,100,.38);
+  border-left: 3px solid #e7bd64;
+  border-radius: 5px;
+  background: rgba(231,189,100,.09);
+  color: #f5f4f7;
+}
+.deployment-storage-warning strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #f4d898;
+  font-size: 11px;
+  letter-spacing: .035em;
+}
+.deployment-storage-warning p {
+  margin: 0;
+  color: rgba(245,231,199,.78);
+  font-size: 10px;
+  line-height: 1.55;
+}
+@media(max-width:600px) {
+  .deployment-storage-warning { margin: 10px 12px 0; padding: 10px 11px; }
+}

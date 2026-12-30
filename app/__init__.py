@@ -54,6 +54,27 @@ def _apply_configuration(app: Flask, config: Any) -> None:
 
 
 def _validate_runtime_configuration(app: Flask) -> None:
+    # Preserve defaults when tests or embedding applications provide partial
+    # configuration mappings rather than importing the Config class.
+    app.config.setdefault("MAX_COLUMNS", 500)
+    app.config.setdefault("MAX_TOTAL_CELLS", 5_000_000)
+    app.config.setdefault("MAX_FIELD_CHARS", 1_048_576)
+    app.config.setdefault("MAX_RECORD_BYTES", 8_388_608)
+    app.config.setdefault("MAX_ARCHIVE_ENTRIES", 10_000)
+    app.config.setdefault("MAX_EXPANDED_BYTES", 268_435_456)
+    app.config.setdefault("MAX_COMPRESSION_RATIO", 1_000)
+    app.config.setdefault("PUBLIC_GUEST_CREATIONS_PER_HOUR", 30)
+    app.config.setdefault("PUBLIC_API_REQUESTS_PER_MINUTE", 240)
+    app.config.setdefault("MAX_DATASETS_PER_GUEST", 10)
+    app.config.setdefault("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
+    app.config.setdefault("MAX_TOTAL_STORAGE_BYTES", 10 * 1024 * 1024 * 1024)
+    app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
+    app.config.setdefault("MAX_TOTAL_ANALYSIS_RUNS", 10_000)
+    app.config.setdefault("GUEST_RETENTION_DAYS", 30)
+    app.config.setdefault("MAINTENANCE_WORKER_ENABLED", False)
+    app.config.setdefault("MAINTENANCE_INITIAL_DELAY_SECONDS", 300)
+    app.config.setdefault("MAINTENANCE_INTERVAL_SECONDS", 86_400)
+    app.config.setdefault("MAINTENANCE_BATCH_LIMIT", 100)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
 
@@ -144,6 +165,33 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_ROWS", 0)) <= 0:
         raise RuntimeError("MAX_ROWS must be a positive integer.")
 
+    if int(app.config.get("MAX_COLUMNS", 0)) <= 0:
+        raise RuntimeError("MAX_COLUMNS must be a positive integer.")
+
+    if int(app.config.get("MAX_TOTAL_CELLS", 0)) <= 0:
+        raise RuntimeError("MAX_TOTAL_CELLS must be a positive integer.")
+
+    for limit_name in (
+        "PUBLIC_GUEST_CREATIONS_PER_HOUR",
+        "PUBLIC_API_REQUESTS_PER_MINUTE",
+        "MAX_DATASETS_PER_GUEST",
+        "MAX_STORAGE_BYTES_PER_GUEST",
+        "MAX_TOTAL_STORAGE_BYTES",
+        "MAX_FIELD_CHARS",
+        "MAX_RECORD_BYTES",
+        "MAX_ARCHIVE_ENTRIES",
+        "MAX_EXPANDED_BYTES",
+        "MAX_COMPRESSION_RATIO",
+        "MAX_ANALYSIS_RUNS_PER_GUEST",
+        "MAX_TOTAL_ANALYSIS_RUNS",
+        "GUEST_RETENTION_DAYS",
+        "MAINTENANCE_INITIAL_DELAY_SECONDS",
+        "MAINTENANCE_INTERVAL_SECONDS",
+        "MAINTENANCE_BATCH_LIMIT",
+    ):
+        if int(app.config.get(limit_name, 0)) <= 0:
+            raise RuntimeError(f"{limit_name} must be a positive integer.")
+
     if int(app.config.get("JOB_WORKERS", 0)) <= 0:
         raise RuntimeError("JOB_WORKERS must be a positive integer.")
 
@@ -158,6 +206,24 @@ def _validate_runtime_configuration(app: Flask) -> None:
             "DATAFORGE_PERSISTENT_STORAGE_ROOT is required when "
             "DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1."
         )
+
+    if app.config.get("MAINTENANCE_WORKER_ENABLED"):
+        if environment not in {"production", "prod"}:
+            raise RuntimeError(
+                "The in-process maintenance worker can only be enabled in production."
+            )
+        if access_mode != "public":
+            raise RuntimeError(
+                "The guest-retention maintenance worker requires ACCESS_MODE=public."
+            )
+        if not app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+            raise RuntimeError(
+                "The in-process maintenance worker requires persistent storage."
+            )
+        if app.config.get("DEBUG", False):
+            raise RuntimeError(
+                "The in-process maintenance worker cannot run with DEBUG enabled."
+            )
 
 
 def _prepare_storage(app: Flask) -> None:
@@ -279,6 +345,21 @@ def create_app(test_config: Any = None) -> Flask:
     _configure_trusted_proxy(app)
 
     init_db(app.config["DATABASE_PATH"])
+    from .maintenance import process_pending_file_cleanup
+    cleanup_result = process_pending_file_cleanup(
+        app.config["DATABASE_PATH"],
+        {
+            "uploads": app.config["UPLOAD_FOLDER"],
+            "reports": app.config["REPORT_FOLDER"],
+            "runs": app.config["RUN_FOLDER"],
+        },
+        logger=app.logger,
+    )
+    if cleanup_result["failed"]:
+        app.logger.warning(
+            "Filesystem cleanup has %s failed item(s) pending retry.",
+            cleanup_result["failed"],
+        )
     access_mode = str(app.config.get("ACCESS_MODE", "local")).strip().lower()
     if access_mode == "basic":
         ensure_basic_user(
@@ -520,5 +601,9 @@ def create_app(test_config: Any = None) -> Flask:
             ), 500
 
         return render_template("errors/500.html"), 500
+
+    if app.config.get("MAINTENANCE_WORKER_ENABLED") and not app.testing:
+        from .maintenance import start_guest_retention_worker
+        start_guest_retention_worker(app)
 
     return app

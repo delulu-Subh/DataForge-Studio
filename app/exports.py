@@ -30,6 +30,13 @@ def _csv_safe(value):
     return text
 
 
+def serialize_csv_row(values) -> bytes:
+    """Serialize one CSV data row with the same formula-safety policy as exports."""
+    output = io.StringIO(newline="")
+    csv.writer(output).writerow([_csv_safe(value) for value in values])
+    return output.getvalue().encode("utf-8")
+
+
 def export_excel(result, report, path):
     wb = Workbook()
     ws = wb.active
@@ -78,10 +85,21 @@ def export_excel(result, report, path):
     correlation_sheet.append(["Pearson tests", adjustment.get("pearson_tests")])
     correlation_sheet.append(["Spearman tests", adjustment.get("spearman_tests")])
     correlation_sheet.append(["Alpha", adjustment.get("alpha")])
-    correlation_sheet.append([
-        "Minimum sample size for asymptotic inference",
-        adjustment.get("minimum_sample_size_for_inference"),
-    ])
+    minimum_sample_size = adjustment.get("minimum_sample_size_for_inference", 501)
+    if isinstance(minimum_sample_size, dict):
+        correlation_sheet.append([
+            "Minimum Pearson sample size",
+            _excel_safe(minimum_sample_size.get("pearson")),
+        ])
+        correlation_sheet.append([
+            "Minimum Spearman sample size",
+            _excel_safe(minimum_sample_size.get("spearman")),
+        ])
+    else:
+        correlation_sheet.append([
+            "Minimum sample size for inference",
+            _excel_safe(minimum_sample_size),
+        ])
     correlation_sheet.append(["Pairs with suppressed p-values", adjustment.get("suppressed_pairs")])
     correlation_sheet.append(["Inference method", _excel_safe(adjustment.get("inference_method"))])
 
@@ -323,10 +341,40 @@ def export_result_csv(result, kind):
 
 
 
-def export_frame_csv(frame):
+def iter_frame_csv(
+    frame,
+    *,
+    flush_bytes=65_536,
+    include_bom=True,
+    include_header=True,
+):
+    """Yield UTF-8-SIG CSV chunks without holding a second full export in memory."""
+    if isinstance(flush_bytes, bool) or int(flush_bytes) < 1:
+        raise ValueError("flush_bytes must be a positive integer.")
+
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow([_csv_safe(column) for column in frame.columns])
+    if include_bom:
+        yield b"\xef\xbb\xbf"
+
+    if include_header:
+        writer.writerow([_csv_safe(column) for column in frame.columns])
+        yield output.getvalue().encode("utf-8")
+        output.seek(0)
+        output.truncate(0)
+
     for row in frame.itertuples(index=False, name=None):
         writer.writerow([_csv_safe(value) for value in row])
-    return output.getvalue().encode("utf-8-sig")
+        if output.tell() >= int(flush_bytes):
+            yield output.getvalue().encode("utf-8")
+            output.seek(0)
+            output.truncate(0)
+
+    remaining = output.getvalue()
+    if remaining:
+        yield remaining.encode("utf-8")
+
+
+def export_frame_csv(frame):
+    """Compatibility helper for callers/tests that explicitly need CSV bytes."""
+    return b"".join(iter_frame_csv(frame))

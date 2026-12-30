@@ -24,7 +24,14 @@ from flask import (
     url_for,
 )
 
-from .database import connect, get_user_by_id, ensure_public_guest
+from .database import (
+    PublicApiRateLimitError,
+    PublicGuestRateLimitError,
+    check_public_api_rate_limit,
+    connect,
+    get_user_by_id,
+    ensure_public_guest,
+)
 
 
 _CSRF_SESSION_KEY = "_dataforge_csrf_token"
@@ -207,6 +214,14 @@ def init_security(app: Any) -> None:
                 g.dataforge_user = user
 
         elif access_mode == "public":
+            healthcheck_auth_exempt = (
+                current_app.config.get("HEALTHCHECK_AUTH_EXEMPT", False) is True
+                and request.method == "GET"
+                and request.path == "/ready"
+            )
+            if healthcheck_auth_exempt:
+                return None
+
             production_environment = str(
                 current_app.config.get("ENVIRONMENT", "development")
             ).strip().lower() in {"production", "prod"}
@@ -219,6 +234,23 @@ def init_security(app: Any) -> None:
             # Public means no login prompt, not a shared workspace. A random
             # identity is stored in Flask's signed, secure session cookie and
             # every repository request is scoped to that visitor's owner ID.
+            if request.path.startswith("/api/") or request.method not in _CSRF_SAFE_METHODS:
+                try:
+                    check_public_api_rate_limit(
+                        current_app.config["DATABASE_PATH"],
+                        remote_addr=request.remote_addr,
+                        max_requests_per_minute=current_app.config.get(
+                            "PUBLIC_API_REQUESTS_PER_MINUTE", 240
+                        ),
+                    )
+                except PublicApiRateLimitError:
+                    response = jsonify({
+                        "error": "public_request_rate_limited",
+                        "message": "This network has exceeded the public request budget. Retry shortly.",
+                    })
+                    response.headers["Retry-After"] = "60"
+                    return response, 429
+
             guest_user_id = session.get("_dataforge_guest_user_id")
             guest_token = (
                 guest_user_id.removeprefix("guest_")
@@ -237,11 +269,20 @@ def init_security(app: Any) -> None:
                 owner_id = ensure_public_guest(
                     current_app.config["DATABASE_PATH"],
                     guest_user_id,
+                    remote_addr=request.remote_addr,
+                    max_per_hour=current_app.config.get("PUBLIC_GUEST_CREATIONS_PER_HOUR", 30),
                 )
                 principal = get_user_by_id(
                     current_app.config["DATABASE_PATH"],
                     owner_id,
                 )
+            except PublicGuestRateLimitError:
+                response = jsonify({
+                    "error": "guest_creation_rate_limited",
+                    "message": "Too many new anonymous workspaces were created from this network. Try again later.",
+                })
+                response.headers["Retry-After"] = "3600"
+                return response, 429
             except (OSError, ValueError):
                 current_app.logger.exception("Could not initialise anonymous public workspace.")
                 return make_response("Public workspace could not be initialised.", 503)

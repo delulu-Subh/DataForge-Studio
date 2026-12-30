@@ -110,16 +110,18 @@ def run_analysis(frame, profile, config, dataset_id, run_id, max_chart_points=15
     if question_answer and question_answer["supported"]:
         findings.append({"finding_id": "finding_question_answer", "type": "custom_question", "title": "Answer to the selected analytical question", "description": question_answer["answer"], "evidence": question_answer["evidence"], "sample_size": question_answer["evidence"].get("sample_size", len(working)), "confidence": None, "limitations": question_answer["limitations"], "source_analysis": question_answer["method"]})
     warnings = list(custom_metric_warnings)
-    suppressed_correlation_pairs = [
+    suppressed_spearman_pairs = [
         pair for pair in correlations.get("pairs", [])
-        if pair.get("inference_status") == "descriptive_only_p_values_suppressed"
+        if pair.get("spearman_p") is None
+        and pair.get("pearson_p") is not None
+        and pair.get("sample_size", 0) < SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE
     ]
-    if suppressed_correlation_pairs:
+    if suppressed_spearman_pairs:
         warnings.append(
-            f"Inferential correlation p-values were suppressed for "
-            f"{len(suppressed_correlation_pairs):,} pair(s) with fewer than "
-            f"{CORRELATION_INFERENCE_MIN_SAMPLE_SIZE:,} pairwise-complete observations. "
-            "Pearson and Spearman coefficients remain descriptive only for those pairs."
+            f"Spearman p-values were suppressed for "
+            f"{len(suppressed_spearman_pairs):,} pair(s) with fewer than "
+            f"{SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE:,} pairwise-complete observations. "
+            "Pearson p-values remain available where their assumptions are appropriate."
         )
     for test in statistical_tests:
         for warning_key in ("reliability_warning", "distribution_warning"):
@@ -373,11 +375,10 @@ def _benjamini_hochberg_adjust(p_values):
     return adjusted
 
 
-# SciPy documents the asymptotic Spearman p-value as accurate only for
-# very large samples (n > 500). To avoid presenting misleading small-sample
-# inference and to keep Pearson/Spearman comparisons consistent, DataForge
-# suppresses both correlation p-values until 501 pairwise-complete rows exist.
-CORRELATION_INFERENCE_MIN_SAMPLE_SIZE = 501
+# SciPy cautions that its default Spearman p-value is accurate only for
+# very large samples (n > 500). Pearson's default p-value uses its exact
+# beta-distribution null under the independent-normality assumptions.
+SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE = 501
 
 
 def _correlations(frame, numeric_cols):
@@ -386,14 +387,15 @@ def _correlations(frame, numeric_cols):
         "family_definition": (
             "One family containing every valid Pearson and Spearman correlation "
             "p-value across eligible numeric-column pairs reported in this run. "
-            "The two correlation methods are adjusted together. P-values are "
-            "suppressed for pairs with fewer than 501 pairwise-complete observations."
+            "The two correlation methods are adjusted together. Spearman p-values "
+            "are suppressed below 501 pairwise-complete observations; Pearson p-values "
+            "are retained from n >= 3 under their stated distributional assumptions."
         ),
         "alpha": 0.05,
-        "minimum_sample_size_for_inference": CORRELATION_INFERENCE_MIN_SAMPLE_SIZE,
+        "minimum_sample_size_for_inference": {"pearson": 3, "spearman": SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE},
         "inference_method": (
-            "SciPy asymptotic Pearson and Spearman p-values; emitted only when "
-            "pairwise-complete sample size exceeds 500."
+            "Pearson exact beta-null p-value under independent-normality assumptions "
+            "for n >= 3; SciPy Spearman p-value only for n > 500."
         ),
         "total_tests": 0,
         "pearson_tests": 0,
@@ -439,23 +441,26 @@ def _correlations(frame, numeric_cols):
             spearman.loc[a, b] = spearman_rho
             spearman.loc[b, a] = spearman_rho
 
-            if sample_size >= CORRELATION_INFERENCE_MIN_SAMPLE_SIZE:
-                _, pearson_p_value = stats.pearsonr(pair[a], pair[b])
+            _, pearson_p_value = stats.pearsonr(pair[a], pair[b])
+            pearson_p = _finite(pearson_p_value)
+            if sample_size >= SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE:
                 _, spearman_p_value = stats.spearmanr(pair[a], pair[b])
-                pearson_p = _finite(pearson_p_value)
                 spearman_p = _finite(spearman_p_value)
-                inference_status = "asymptotic_p_values_available"
-                p_value_method = "SciPy asymptotic Pearson and Spearman tests"
+                inference_status = "pearson_and_spearman_p_values_available"
+                p_value_method = (
+                    "Pearson exact beta-null test under independent-normality assumptions; "
+                    "SciPy Spearman large-sample test"
+                )
                 suppression_reason = None
             else:
-                pearson_p = None
                 spearman_p = None
-                inference_status = "descriptive_only_p_values_suppressed"
-                p_value_method = None
+                inference_status = "pearson_available_spearman_suppressed"
+                p_value_method = "Pearson exact beta-null test under independent-normality assumptions"
                 suppression_reason = (
-                    "P-values are suppressed because the pair has fewer than "
-                    "501 pairwise-complete observations. SciPy documents the "
-                    "asymptotic Spearman p-value as accurate only for n > 500."
+                    "Spearman p-value is suppressed because the pair has fewer than "
+                    "501 pairwise-complete observations; SciPy documents its default "
+                    "approximation as accurate only for n > 500. "
+                    "The Pearson p-value is retained under its distributional assumptions."
                 )
                 adjustment_metadata["suppressed_pairs"] += 1
 
@@ -477,8 +482,7 @@ def _correlations(frame, numeric_cols):
     spearman = spearman.replace({np.nan: None})
     pairs.sort(key=lambda x: abs(x["pearson_r"] or 0), reverse=True)
 
-    # Pearson and Spearman are presented as alternative ways to test the same
-    # set of pairwise relationships. Adjust all eligible p-values together.
+    # Adjust all available Pearson and Spearman p-values together.
     # Suppressed/invalid p-values remain None and do not enter the BH family.
     raw_family = (
         [item["pearson_p"] for item in pairs]

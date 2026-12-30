@@ -1,6 +1,22 @@
 from pathlib import Path
 
 
+def test_render_free_profile_omits_persistent_and_paid_services():
+    project_root = Path(__file__).resolve().parents[2]
+    blueprint = (project_root / "render.yaml").read_text(encoding="utf-8")
+
+    assert "    plan: free" in blueprint
+    assert "disk:" not in blueprint
+    assert "DATAFORGE_PERSISTENT_STORAGE_ROOT" not in blueprint
+    assert "DATAFORGE_REQUIRE_PERSISTENT_STORAGE" not in blueprint
+    assert "DATAFORGE_VOLATILE_STORAGE_WARNING" in blueprint
+    assert '        value: "1"' in blueprint
+    assert "type: postgres" not in blueprint
+    assert "type: keyvalue" not in blueprint
+    assert "DATAFORGE_MAINTENANCE_WORKER_ENABLED" in blueprint
+    assert '        value: "0"' in blueprint
+
+
 def test_application_is_created(isolated_app_factory):
     app = isolated_app_factory()
 
@@ -13,6 +29,21 @@ def test_application_uses_config(isolated_app_factory):
 
     assert app.config["APP_NAME"] == "DataForge Studio"
     assert app.config["MAX_CONTENT_LENGTH"] == 250 * 1024 * 1024
+    assert app.config["MAINTENANCE_WORKER_ENABLED"] is False
+    assert "dataforge_guest_retention_worker" not in app.extensions
+
+
+def test_volatile_storage_warning_is_rendered_only_when_enabled(isolated_app_factory):
+    enabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": True})
+    enabled_response = enabled.test_client().get("/")
+    assert enabled_response.status_code == 200
+    assert b"Temporary demo hosting" in enabled_response.data
+    assert b"Do not upload confidential or irreplaceable data." in enabled_response.data
+
+    disabled = isolated_app_factory({"VOLATILE_STORAGE_WARNING": False})
+    disabled_response = disabled.test_client().get("/")
+    assert disabled_response.status_code == 200
+    assert b"Temporary demo hosting" not in disabled_response.data
 
 
 def test_health_endpoint_returns_success(isolated_app_factory):
@@ -177,3 +208,32 @@ def test_required_persistent_storage_rejects_folder_outside_volume(
             storage_root,
             UPLOAD_FOLDER=str(tmp_path / "ephemeral-uploads"),
         ))
+
+
+
+def test_maintenance_worker_is_rejected_outside_production(isolated_app_factory):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="only be enabled in production"):
+        isolated_app_factory({"MAINTENANCE_WORKER_ENABLED": True})
+
+
+def test_maintenance_worker_requires_public_persistent_production_config(
+    isolated_app_factory,
+):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="requires persistent storage"):
+        isolated_app_factory({
+            "ENVIRONMENT": "production",
+            "SECRET_KEY": "a" * 48,
+            "SESSION_COOKIE_SECURE": True,
+            "DEBUG": False,
+            "ACCESS_MODE": "public",
+            "TRUSTED_PROXY_COUNT": 1,
+            "USE_PROXY_FIX": True,
+            "PROXY_TRUSTED_BY_WAITRESS": False,
+            "CSRF_ENABLED": True,
+            "MAINTENANCE_WORKER_ENABLED": True,
+            "REQUIRE_PERSISTENT_STORAGE": False,
+        })

@@ -106,10 +106,55 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
     Write-Host "Running PowerShell restore-archive path validation tests..." -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "scripts\test_restore_archive_validation.ps1")
 
+    Write-Host "Parsing PowerShell operations and QA scripts..." -ForegroundColor Cyan
+    $PowerShellFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "ops") -Filter "*.ps1" -File -Recurse) + @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "scripts") -Filter "*.ps1" -File -Recurse)
+    foreach ($PowerShellFile in $PowerShellFiles) {
+        $Tokens = $null
+        $ParseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($PowerShellFile.FullName, [ref]$Tokens, [ref]$ParseErrors)
+        if ($ParseErrors.Count -gt 0) {
+            $messages = ($ParseErrors | ForEach-Object { $_.Message }) -join "; "
+            throw "PowerShell syntax error in $($PowerShellFile.FullName): $messages"
+        }
+    }
+
+    Write-Host "Running backup integrity regression tests..." -ForegroundColor Cyan
+    & (Join-Path $ProjectRoot "scripts\test_backup_integrity.ps1")
+
+    Write-Host "Running backup/restore end-to-end tests..." -ForegroundColor Cyan
+    & (Join-Path $ProjectRoot "scripts\test_backup_restore_workflow.ps1")
+
+    Write-Host "Running off-site backup transfer tests with a mocked rclone remote..." -ForegroundColor Cyan
+    & (Join-Path $ProjectRoot "scripts\test_offsite_backup.ps1")
+
     Write-Host "Running complete pytest suite..." -ForegroundColor Cyan
     & $QaPython -m compileall -q app run.py scripts
     if ($LASTEXITCODE -ne 0) {
         throw "Python compilation failed."
+    }
+
+    Write-Host "Running bounded concurrent CSV parser benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_csv_parser.py --rows 10000 --columns 8 --concurrency 2 --iterations 2 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The bounded parser benchmark failed."
+    }
+
+    Write-Host "Running disk-backed Data Explorer sort benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_explorer_sort.py --rows 25000 --columns 8 --page-size 100 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The disk-backed Data Explorer sort benchmark failed."
+    }
+
+    Write-Host "Running isolated concurrent multipart upload benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_upload_api.py --rows 1000 --columns 6 --concurrency 2 --iterations 1 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The isolated multipart upload benchmark failed."
+    }
+
+    Write-Host "Running deterministic parser mutation campaign..." -ForegroundColor Cyan
+    & $QaPython scripts/fuzz_dataset_readers.py --iterations 250 --seed 20261230 --max-file-bytes 65536 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The deterministic parser mutation campaign failed."
     }
 
     & $QaPython -m pytest -q

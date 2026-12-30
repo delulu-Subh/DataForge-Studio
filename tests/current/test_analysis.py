@@ -99,15 +99,15 @@ def test_correlation_is_calculated_from_source_values(sales_frame, sales_profile
     assert pair["column_a"] == "Amount"
     assert pair["column_b"] == "Profit"
     assert pair["pearson_r"] == pytest.approx(1.0)
-    assert pair["pearson_p"] is None
-    assert pair["pearson_p_bh_adjusted"] is None
+    assert pair["pearson_p"] is not None
+    assert pair["pearson_p_bh_adjusted"] is not None
     assert pair["spearman_p"] is None
     assert pair["spearman_p_bh_adjusted"] is None
-    assert pair["inference_status"] == "descriptive_only_p_values_suppressed"
+    assert pair["inference_status"] == "pearson_available_spearman_suppressed"
     assert pair["sample_size"] == 10
     adjustment = result["statistics"]["correlations"]["adjustment"]
     assert adjustment["method"] == "Benjamini-Hochberg"
-    assert adjustment["total_tests"] == 0
+    assert adjustment["total_tests"] == 1
     assert adjustment["suppressed_pairs"] > 0
 
 
@@ -621,11 +621,11 @@ def test_three_observation_perfect_spearman_is_descriptive_not_significant():
     assert pair["sample_size"] == 3
     assert pair["spearman_p"] is None
     assert pair["spearman_p_bh_adjusted"] is None
-    assert pair["pearson_p"] is None
-    assert pair["pearson_p_bh_adjusted"] is None
-    assert pair["inference_status"] == "descriptive_only_p_values_suppressed"
+    assert pair["pearson_p"] is not None
+    assert pair["pearson_p_bh_adjusted"] is not None
+    assert pair["inference_status"] == "pearson_available_spearman_suppressed"
     assert "fewer than 501" in pair["p_value_suppression_reason"]
-    assert result["adjustment"]["total_tests"] == 0
+    assert result["adjustment"]["total_tests"] == 1
     assert result["adjustment"]["suppressed_pairs"] == 1
 
 
@@ -648,8 +648,8 @@ def test_correlation_inference_threshold_suppresses_n500_and_enables_n501(monkey
     monkeypatch.setattr(engine.stats, "spearmanr", spearmanr)
 
     for sample_size, expected_status in [
-        (500, "descriptive_only_p_values_suppressed"),
-        (501, "asymptotic_p_values_available"),
+        (500, "pearson_available_spearman_suppressed"),
+        (501, "pearson_and_spearman_p_values_available"),
     ]:
         values = np.arange(sample_size, dtype=float)
         result = engine._correlations(
@@ -659,15 +659,15 @@ def test_correlation_inference_threshold_suppresses_n500_and_enables_n501(monkey
         pair = result["pairs"][0]
         assert pair["inference_status"] == expected_status
         if sample_size == 500:
-            assert pair["pearson_p"] is None
+            assert pair["pearson_p"] == pytest.approx(0.01)
             assert pair["spearman_p"] is None
-            assert result["adjustment"]["total_tests"] == 0
+            assert result["adjustment"]["total_tests"] == 1
         else:
             assert pair["pearson_p"] == pytest.approx(0.01)
             assert pair["spearman_p"] == pytest.approx(0.02)
             assert result["adjustment"]["total_tests"] == 2
 
-    assert calls == {"pearson": 1, "spearman": 1}
+    assert calls == {"pearson": 2, "spearman": 1}
 
 
 def test_pairwise_missingness_uses_each_pairs_own_sample_size(monkeypatch):
@@ -692,15 +692,17 @@ def test_pairwise_missingness_uses_each_pairs_own_sample_size(monkeypatch):
     assert by_pair[("A", "B")]["pearson_p"] == pytest.approx(0.01)
     assert by_pair[("A", "B")]["spearman_p"] == pytest.approx(0.02)
     assert by_pair[("A", "C")]["sample_size"] == 500
-    assert by_pair[("A", "C")]["pearson_p"] is None
+    assert by_pair[("A", "C")]["pearson_p"] == pytest.approx(0.01)
     assert by_pair[("A", "C")]["spearman_p"] is None
     assert by_pair[("B", "C")]["sample_size"] == 500
-    assert result["adjustment"]["pearson_tests"] == 1
+    assert by_pair[("B", "C")]["pearson_p"] == pytest.approx(0.01)
+    assert by_pair[("B", "C")]["spearman_p"] is None
+    assert result["adjustment"]["pearson_tests"] == 3
     assert result["adjustment"]["spearman_tests"] == 1
-    assert result["adjustment"]["total_tests"] == 2
+    assert result["adjustment"]["total_tests"] == 4
 
 
-def test_small_sample_ties_non_finite_and_missing_values_never_get_asymptotic_p_values():
+def test_small_sample_ties_retain_pearson_but_suppress_spearman_inference():
     import numpy as np
     import pandas as pd
     from app.analysis.engine import _correlations
@@ -715,6 +717,6 @@ def test_small_sample_ties_non_finite_and_missing_values_never_get_asymptotic_p_
     assert pair["sample_size"] == 4
     assert pair["pearson_r"] is not None
     assert pair["spearman_rho"] is not None
-    assert pair["pearson_p"] is None
+    assert pair["pearson_p"] is not None
     assert pair["spearman_p"] is None
-    assert pair["inference_status"] == "descriptive_only_p_values_suppressed"
+    assert pair["inference_status"] == "pearson_available_spearman_suppressed"

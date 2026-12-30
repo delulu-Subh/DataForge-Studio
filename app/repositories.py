@@ -1,6 +1,12 @@
 import json
+import uuid
+from pathlib import Path
 
 from .database import connect, now_iso
+
+
+class WorkspaceQuotaExceeded(RuntimeError):
+    """Raised when an owner exceeds a configured workspace resource quota."""
 
 
 class ActiveJobLimitReached(RuntimeError):
@@ -29,11 +35,53 @@ class Repository:
     def _owner_params(self):
         return (self.owner_id,) if self.owner_id is not None else ()
 
-    def create_dataset(self, record):
+    def create_dataset(self, record, *, max_datasets=None, max_storage_bytes=None, max_total_storage_bytes=None):
         owner_id = self.owner_id or record.get("owner_id")
         if self.owner_id and record.get("owner_id") not in (None, self.owner_id):
             raise PermissionError("Dataset owner does not match the authenticated user.")
         with connect(self.database_path) as conn:
+            if (
+                max_datasets is not None
+                or max_storage_bytes is not None
+                or max_total_storage_bytes is not None
+            ):
+                if owner_id is None and (max_datasets is not None or max_storage_bytes is not None):
+                    raise ValueError("Workspace quotas require an authenticated owner ID.")
+                conn.execute("BEGIN IMMEDIATE")
+                usage = None
+                if owner_id is not None:
+                    usage = conn.execute(
+                        "SELECT COUNT(*) AS dataset_count, COALESCE(SUM(file_size),0) AS storage_bytes "
+                        "FROM datasets WHERE owner_id=?",
+                        (owner_id,),
+                    ).fetchone()
+                if max_datasets is not None:
+                    dataset_limit = int(max_datasets)
+                    if dataset_limit < 1:
+                        raise ValueError("max_datasets must be a positive integer.")
+                    if int(usage["dataset_count"]) >= dataset_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"This workspace is limited to {dataset_limit} datasets."
+                        )
+                if max_storage_bytes is not None:
+                    storage_limit = int(max_storage_bytes)
+                    if storage_limit < 1:
+                        raise ValueError("max_storage_bytes must be a positive integer.")
+                    if int(usage["storage_bytes"]) + int(record["file_size"]) > storage_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"This workspace has reached its {storage_limit:,}-byte upload storage limit."
+                        )
+                if max_total_storage_bytes is not None:
+                    total_storage_limit = int(max_total_storage_bytes)
+                    if total_storage_limit < 1:
+                        raise ValueError("max_total_storage_bytes must be a positive integer.")
+                    total_usage = conn.execute(
+                        "SELECT COALESCE(SUM(file_size),0) FROM datasets"
+                    ).fetchone()[0]
+                    if int(total_usage) + int(record["file_size"]) > total_storage_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"DataForge has reached its service-wide {total_storage_limit:,}-byte upload storage limit."
+                        )
             conn.execute(
                 """INSERT INTO datasets
                 (id,owner_id,filename,stored_name,extension,file_size,sha256,
@@ -111,7 +159,57 @@ class Repository:
             cur = conn.execute(sql, params)
             return cur.rowcount > 0
 
-    def create_job(self, job, *, max_active_jobs=None):
+    def delete_dataset_and_enqueue_cleanup(self, dataset_id):
+        """Delete dataset metadata and journal every file path in one SQLite transaction."""
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT stored_name FROM datasets WHERE id=?"
+            params = [dataset_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            dataset = conn.execute(sql, params).fetchone()
+            if not dataset:
+                return None
+
+            stored_name = str(dataset["stored_name"])
+            if not stored_name or Path(stored_name).name != stored_name:
+                raise ValueError("Dataset storage name is invalid.")
+            run_sql = "SELECT id FROM analysis_runs WHERE dataset_id=?"
+            run_params = [dataset_id]
+            if self.owner_id is not None:
+                run_sql += " AND owner_id=?"
+                run_params.append(self.owner_id)
+            run_ids = [
+                str(row["id"])
+                for row in conn.execute(run_sql, run_params).fetchall()
+            ]
+
+            now = now_iso()
+            cleanup_items = [("uploads", stored_name)]
+            for run_id in run_ids:
+                if len(run_id) != 32 or any(ch not in "0123456789abcdef" for ch in run_id):
+                    raise ValueError("Analysis run storage identifier is invalid.")
+                cleanup_items.extend((("reports", run_id), ("runs", f"{run_id}.json")))
+            for path_key, relative_path in cleanup_items:
+                conn.execute(
+                    """INSERT INTO pending_file_cleanup
+                       (id,path_key,relative_path,created_at)
+                       VALUES(?,?,?,?)""",
+                    (uuid.uuid4().hex, path_key, relative_path, now),
+                )
+
+            delete_sql = "DELETE FROM datasets WHERE id=?"
+            delete_params = [dataset_id]
+            if self.owner_id is not None:
+                delete_sql += " AND owner_id=?"
+                delete_params.append(self.owner_id)
+            cursor = conn.execute(delete_sql, delete_params)
+            if cursor.rowcount != 1:
+                return None
+            return {"deleted_analysis_runs": len(run_ids), "cleanup_items": len(cleanup_items)}
+
+    def create_job(self, job, *, max_active_jobs=None, max_analysis_runs=None, max_total_analysis_runs=None):
         with connect(self.database_path) as conn:
             dataset = conn.execute(
                 "SELECT owner_id FROM datasets WHERE id=?",
@@ -123,6 +221,13 @@ class Repository:
             if self.owner_id is not None and dataset_owner != self.owner_id:
                 raise PermissionError("Dataset is not owned by the authenticated user.")
 
+            if (
+                max_active_jobs is not None
+                or max_analysis_runs is not None
+                or max_total_analysis_runs is not None
+            ):
+                conn.execute("BEGIN IMMEDIATE")
+
             if max_active_jobs is not None:
                 try:
                     limit = int(max_active_jobs)
@@ -130,12 +235,44 @@ class Repository:
                     raise ValueError("max_active_jobs must be a positive integer.") from exc
                 if isinstance(max_active_jobs, bool) or limit < 1 or str(limit) != str(max_active_jobs).strip():
                     raise ValueError("max_active_jobs must be a positive integer.")
-                conn.execute("BEGIN IMMEDIATE")
                 active_count = conn.execute(
                     "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
                 ).fetchone()[0]
                 if active_count >= limit:
                     raise ActiveJobLimitReached(limit, active_count)
+
+            if max_analysis_runs is not None and dataset_owner is not None:
+                run_limit = int(max_analysis_runs)
+                if run_limit < 1:
+                    raise ValueError("max_analysis_runs must be a positive integer.")
+                run_count = conn.execute(
+                    "SELECT COUNT(*) FROM analysis_runs WHERE owner_id=?",
+                    (dataset_owner,),
+                ).fetchone()[0]
+                reserved_count = conn.execute(
+                    """SELECT COUNT(*) FROM jobs
+                       WHERE owner_id=? AND status IN ('queued','running')""",
+                    (dataset_owner,),
+                ).fetchone()[0]
+                if int(run_count) + int(reserved_count) >= run_limit:
+                    raise WorkspaceQuotaExceeded(
+                        f"This workspace is limited to {run_limit} saved or queued analysis reports."
+                    )
+            
+            if max_total_analysis_runs is not None:
+                total_run_limit = int(max_total_analysis_runs)
+                if total_run_limit < 1:
+                    raise ValueError("max_total_analysis_runs must be a positive integer.")
+                total_run_count = conn.execute(
+                    "SELECT COUNT(*) FROM analysis_runs"
+                ).fetchone()[0]
+                total_reserved_count = conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
+                ).fetchone()[0]
+                if int(total_run_count) + int(total_reserved_count) >= total_run_limit:
+                    raise WorkspaceQuotaExceeded(
+                        f"DataForge has reached its service-wide limit of {total_run_limit} saved or queued analysis reports."
+                    )
 
             conn.execute(
                 """INSERT INTO jobs
@@ -182,6 +319,43 @@ class Repository:
         with connect(self.database_path) as conn:
             cur = conn.execute(f"UPDATE jobs SET {sql}{where}", params)
             return cur.rowcount == 1
+
+    def cancel_active_jobs_for_dataset(self, dataset_id):
+        """Signal cancellation for every active job linked to an owned dataset."""
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT id,status FROM jobs WHERE dataset_id=? AND status IN ('queued','running')"
+            params = [dataset_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            rows = conn.execute(sql, params).fetchall()
+            now = now_iso()
+            queued_cancelled = []
+            running_cancelling = []
+            for row in rows:
+                job_id = row["id"]
+                if row["status"] == "queued":
+                    conn.execute(
+                        """UPDATE jobs SET status='cancelled',progress=100,
+                           stage='cancelled',cancel_requested=1,
+                           error='Cancelled because its dataset is being deleted.',
+                           finished_at=?,updated_at=? WHERE id=?""",
+                        (now, now, job_id),
+                    )
+                    queued_cancelled.append(job_id)
+                else:
+                    conn.execute(
+                        """UPDATE jobs SET cancel_requested=1,
+                           error='Cancellation requested because its dataset is being deleted.',
+                           updated_at=? WHERE id=?""",
+                        (now, job_id),
+                    )
+                    running_cancelling.append(job_id)
+        return {
+            "queued_cancelled": queued_cancelled,
+            "running_cancelling": running_cancelling,
+        }
 
     def request_job_cancel(self, job_id):
         """Request cooperative cancellation for a queued or running owned job."""
@@ -359,6 +533,34 @@ class Repository:
         with connect(self.database_path) as conn:
             cur = conn.execute(sql, params)
             return cur.rowcount > 0
+
+    def delete_run_and_enqueue_cleanup(self, run_id):
+        """Delete one run and journal its filesystem artifacts atomically."""
+        if len(str(run_id)) != 32 or any(ch not in "0123456789abcdef" for ch in str(run_id)):
+            return False
+        with connect(self.database_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            sql = "SELECT id FROM analysis_runs WHERE id=?"
+            params = [run_id]
+            if self.owner_id is not None:
+                sql += " AND owner_id=?"
+                params.append(self.owner_id)
+            row = conn.execute(sql, params).fetchone()
+            if not row:
+                return False
+            now = now_iso()
+            for path_key, relative_path in (
+                ("reports", run_id),
+                ("runs", f"{run_id}.json"),
+            ):
+                conn.execute(
+                    """INSERT INTO pending_file_cleanup
+                       (id,path_key,relative_path,created_at)
+                       VALUES(?,?,?,?)""",
+                    (uuid.uuid4().hex, path_key, relative_path, now),
+                )
+            cursor = conn.execute("DELETE FROM analysis_runs WHERE id=?", (run_id,))
+            return cursor.rowcount == 1
 
     def save_report(self, report):
         with connect(self.database_path) as conn:

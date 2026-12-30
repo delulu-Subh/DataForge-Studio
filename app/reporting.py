@@ -134,12 +134,12 @@ def build_report(dataset, run, result, narrative_service=None):
                     f"{adjustment.get('pearson_tests', 0):,} Pearson and "
                     f"{adjustment.get('spearman_tests', 0):,} Spearman). The declared "
                     f"exploratory threshold is {adjustment.get('alpha', 0.05):.2f}. "
-                    "P-values are deliberately suppressed when a pair has fewer than "
-                    f"{adjustment.get('minimum_sample_size_for_inference', 501):,} "
-                    "pairwise-complete observations. This avoids presenting SciPy's "
-                    "asymptotic Spearman p-value outside its documented large-sample range. "
-                    "For those pairs, coefficients are descriptive only and the table states "
-                    "why inference was withheld."
+                    "Pearson p-values use SciPy's exact beta-null calculation under its "
+                    "independent-normality assumptions for pairs with at least three observations. "
+                    "Spearman p-values use SciPy's default large-sample approximation and are "
+                    "suppressed for pairs with fewer than 501 pairwise-complete observations. This distinction is "
+                    "recorded per pair; a withheld Spearman p-value does not invalidate an "
+                    "available Pearson result."
                 ),
                 (
                     "Formal FDR control assumes independent or suitably positively dependent "

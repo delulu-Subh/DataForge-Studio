@@ -41,6 +41,22 @@ Optional readers:
 
 The optional readers are deliberately separated from the core application dependencies.
 
+## Dataset parser safety
+
+Upload parsing enforces configurable file-size, row, column, total-cell, field-size and record-size limits. ZIP-based Excel workbooks also receive archive-entry, expansion-size and compression-ratio checks. CSV, JSON Lines, JSON, Excel and Parquet readers perform format-specific preflight checks before DataFrame materialization. The background analysis worker applies the same reader limits when it reloads an uploaded file.
+
+See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific behavior, defaults and operational caveats.
+
+For bounded local load checks, use [Parser Load Benchmark](docs/PARSER_LOAD_BENCHMARK.md) for concurrent parser reads and [Upload API Benchmark](docs/UPLOAD_API_BENCHMARK.md) for isolated concurrent multipart POSTs through the real Flask upload route. Neither sends traffic to a deployed service. A separate [Data Explorer Sort Benchmark](docs/EXPLORER_SORT_BENCHMARK.md) measures the SQLite-backed numeric sort and page reread.
+
+For deterministic bounded input-mutation regression, see [Parser Fuzzing](docs/PARSER_FUZZING.md). This is not a replacement for coverage-guided fuzzing or independent security testing.
+
+## Backup and restore
+
+Windows operator scripts create verified ZIP snapshots of the SQLite/filesystem state, write SHA-256 sidecars, apply local retention, and validate archives before restore. Restore creates a verified pre-restore safety archive and rolls back both instance and reports directories if installation fails. See [Backup and Restore](docs/BACKUP_RESTORE.md). These scripts do not schedule backups or provide off-site storage.
+
+A read-only operational report checks job queues, failed cleanup items, guest-retention candidates, SQLite integrity and disk pressure. See [Maintenance Monitoring](docs/MAINTENANCE_MONITORING.md).
+
 ## Windows installation
 
 Open PowerShell in the extracted project directory:
@@ -164,6 +180,8 @@ The default workspace is local:
 
 The original upload is retained separately from analysis outputs. Do not place secrets, personal credentials or private production data in the source release.
 
+**Render Free hosting is non-durable.** Its filesystem is ephemeral, so SQLite workspaces, uploaded files, analyses and reports may be erased after idle spin-down, restart or redeploy. The hosted Free demo displays a warning; use only non-sensitive sample data and download exports immediately. Do not treat it as production storage.
+
 ## Configuration
 
 Environment variables are documented in `.env.example`:
@@ -183,6 +201,8 @@ Environment variables are documented in `.env.example`:
 - `DATAFORGE_ACCESS_MODE` (`local`, `basic`, `accounts` or `public`)
 - `DATAFORGE_ACCESS_USERNAME` and `DATAFORGE_ACCESS_PASSWORD` for shared Basic-auth mode
 - `DATAFORGE_PERSISTENT_STORAGE_ROOT` and `DATAFORGE_REQUIRE_PERSISTENT_STORAGE` for deployments requiring durable mounted storage
+- `DATAFORGE_VOLATILE_STORAGE_WARNING` to display an explicit warning for ephemeral hosted demo storage
+- `DATAFORGE_MAINTENANCE_WORKER_ENABLED`, `DATAFORGE_MAINTENANCE_INITIAL_DELAY_SECONDS`, `DATAFORGE_MAINTENANCE_INTERVAL_SECONDS` and `DATAFORGE_MAINTENANCE_BATCH_LIMIT` for the optional in-process guest-retention timer (production/public/persistent-storage only; keep disabled for local installs)
 - `DATAFORGE_TRUSTED_PROXY_COUNT` and `DATAFORGE_USE_PROXY_FIX`
 - `DATAFORGE_CSRF_ENABLED`
 - `DATAFORGE_COOKIE_SECURE`
@@ -227,11 +247,11 @@ See `docs/FEATURES.md` for the supported analytical functions and limitations.
 
 ## Hosted demo deployment
 
-A single-instance Render Blueprint is provided in `render.yaml`. It uses a
-persistent disk for uploads, SQLite state and generated reports. See
-`docs/RENDER_DEPLOYMENT.md` before deploying; this is a paid `0.5c-512mb` plan
-configuration and is not suitable for horizontal scaling with the current
-SQLite/local-filesystem storage design.
+A single-instance Render Blueprint is provided in `render.yaml` for a
+**Free hosted demo**. It intentionally has no persistent disk: uploads, SQLite
+state and generated reports are temporary and can be lost on restart, redeploy
+or idle spin-down. It is not a production deployment. See
+`docs/RENDER_DEPLOYMENT.md` before deploying.
 
 ## Verification documents
 
