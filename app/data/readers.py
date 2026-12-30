@@ -2202,6 +2202,166 @@ def read_jsonl_page(
             "Dataset contents changed while the JSON Lines page was being prepared."
         )
     return page_frame, (total_rows if transform is None else matched_rows)
+
+
+def iter_json_frames(
+    path: str | Path,
+    extension: str,
+    *,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+    max_record_bytes: int,
+    columns: list[str],
+    dtype_map: dict[str, str] | None = None,
+    datetime_dtypes: dict[str, str] | None = None,
+    chunk_size: int = 2_000,
+):
+    """Yield bounded, upload-schema-normalized JSON/JSONL DataFrames.
+
+    The iterator is intended for disk-backed Data Explorer operations which
+    must scan the complete input without materializing a full DataFrame.
+    Complete parser preflight and a source-identity check are preserved.
+    """
+    ext = str(extension).lower()
+    if ext not in {"json", "jsonl", "ndjson"}:
+        raise DatasetReadError("Incremental JSON frames support JSON and JSON Lines only.")
+    if not isinstance(columns, list) or any(not isinstance(name, str) for name in columns):
+        raise DatasetReadError("JSON page columns must be a list of names.")
+    batch_limit = _check_limit(chunk_size, "chunk-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    record_limit = _check_limit(max_record_bytes, "record-size")
+    source = Path(path)
+    try:
+        before = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect JSON source: {exc}") from exc
+    if file_limit is not None and before.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    original_signature = (
+        int(before.st_dev), int(before.st_ino), int(before.st_size),
+        int(before.st_mtime_ns), int(before.st_ctime_ns),
+    )
+
+    def restore_types(frame: pd.DataFrame) -> pd.DataFrame:
+        if len(frame.columns) > len(columns):
+            raise DatasetPageUnsupported(
+                "The JSON batch contains more columns than the upload-time profile."
+            )
+        selected = frame.reindex(columns=columns).copy()
+        for column, dtype in (dtype_map or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                selected[column] = selected[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for JSON column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in selected.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(selected[column], errors="coerce", utc=True)
+                    selected[column] = values.dt.tz_convert(timezone)
+                else:
+                    selected[column] = pd.to_datetime(selected[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for JSON column '{column}'."
+                ) from exc
+        return selected
+
+    if ext == "json":
+        reader = _JSONStreamReader(
+            source,
+            chunk_size=min(65_536, (record_limit or 8_388_608) + 1),
+            max_record_chars=record_limit or 8_388_608,
+        )
+        seen_columns: set[str] = set()
+        batch: list[Any] = []
+        rows_seen = 0
+        try:
+            for record in reader.iter_page_records(
+                row_limit, column_limit, cell_limit, seen_columns
+            ):
+                batch.append(record)
+                rows_seen += 1
+                if len(batch) >= batch_limit:
+                    normalized = pd.json_normalize(batch)
+                    yield restore_types(normalized)
+                    batch.clear()
+            if batch:
+                normalized = pd.json_normalize(batch)
+                yield restore_types(normalized)
+                batch.clear()
+        except DatasetReadError:
+            raise
+        except (ValueError, TypeError, UnicodeDecodeError) as exc:
+            raise DatasetReadError(f"Could not stream bounded JSON records: {exc}") from exc
+        finally:
+            reader.close()
+        if rows_seen == 0:
+            raise DatasetReadError("The file does not contain any data records.")
+        if seen_columns and not seen_columns.issubset(set(columns)):
+            raise DatasetPageUnsupported(
+                "The JSON document contains columns that differ from the upload-time profile."
+            )
+    else:
+        rows_seen = _preflight_jsonl(
+            source,
+            max_rows=row_limit,
+            max_columns=column_limit,
+            max_total_cells=cell_limit,
+            max_record_bytes=record_limit or 8_388_608,
+        )
+        if rows_seen == 0:
+            raise DatasetReadError("Dataset contains no data rows.")
+        reader = None
+        actual_rows = 0
+        try:
+            reader = pd.read_json(
+                source,
+                lines=True,
+                chunksize=batch_limit,
+                dtype=dtype_map or True,
+                convert_dates=False,
+                encoding="utf-8-sig",
+            )
+            for chunk in reader:
+                actual_rows += len(chunk)
+                yield restore_types(chunk)
+        except DatasetPageUnsupported:
+            raise
+        except (ValueError, TypeError, UnicodeDecodeError, pd.errors.ParserError) as exc:
+            raise DatasetReadError(f"Could not stream bounded JSON Lines records: {exc}") from exc
+        finally:
+            if reader is not None and hasattr(reader, "close"):
+                reader.close()
+        if actual_rows != rows_seen:
+            raise DatasetReadError(
+                "JSON Lines row count changed between preflight and chunked parsing."
+            )
+
+    after = source.stat()
+    current_signature = (
+        int(after.st_dev), int(after.st_ino), int(after.st_size),
+        int(after.st_mtime_ns), int(after.st_ctime_ns),
+    )
+    if current_signature != original_signature:
+        raise DatasetReadError(
+            "Dataset contents changed while JSON/JSON Lines chunks were being prepared."
+        )
+
+
 def _read_parquet(
     path: Path,
     max_rows: int | None,
