@@ -664,6 +664,36 @@ def dataset_records(dataset_id):
             else:
                 visible_columns = schema_columns
 
+            if not query and not requested_filters:
+                try:
+                    page_frame, total_rows = read_csv_page(
+                        Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+                        dataset["extension"],
+                        offset=offset,
+                        limit=limit,
+                        max_rows=current_app.config["MAX_ROWS"],
+                        max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                        max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                        max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                        max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                        max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                        dtype_map=_dataset_csv_dtype_map(dataset),
+                    )
+                    page_frame = page_frame[visible_columns]
+                    records = [
+                        {str(key): _safe_cell(value) for key, value in row.items()}
+                        for row in page_frame.to_dict(orient="records")
+                    ]
+                    return jsonify({
+                        "columns": list(page_frame.columns),
+                        "rows": records,
+                        "total_rows": total_rows,
+                        "offset": offset,
+                        "limit": limit,
+                    })
+                except DatasetReadError as exc:
+                    return jsonify({"error":"read_failed","message":str(exc)}),422
+
             try:
                 chunks = iter_csv_chunks(
                     Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
