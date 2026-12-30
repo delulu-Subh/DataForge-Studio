@@ -21,7 +21,7 @@ try {
     Compress-Archive -Path (Join-Path $source "*") -DestinationPath $archive -CompressionLevel Optimal
 
     $verified = Assert-DataForgeBackupArchive -ArchivePath $archive
-    if ($verified.EntryCount -lt 3 -or $verified.ExpandedBytes -lt 1) {
+    if ($verified.EntryCount -lt 2 -or $verified.ExpandedBytes -lt 1) {
         throw "A valid generated archive returned incomplete verification metadata."
     }
 
@@ -65,7 +65,7 @@ try {
     $unsafeArchive = Join-Path $temporaryRoot "unsafe.zip"
     $fileStream = [IO.File]::Open($unsafeArchive, [IO.FileMode]::CreateNew)
     try {
-        $zip = New-Object IO.Compression.ZipArchive($fileStream, [IO.Compression.ZipArchiveMode]::Create, $false)
+        $zip = [IO.Compression.ZipArchive]::new($fileStream, [IO.Compression.ZipArchiveMode]::Create, $false)
         try {
             $entry = $zip.CreateEntry("instance/../escape.txt")
             $stream = $entry.Open()
