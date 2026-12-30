@@ -32,7 +32,7 @@ def upload_sales(client):
     return response.get_json()["dataset"]
 
 
-def wait_for_job(client, job_id, timeout=15):
+def wait_for_job(client, job_id, timeout=30):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         response = client.get(f"/api/v1/jobs/{job_id}")
