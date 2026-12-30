@@ -1747,8 +1747,15 @@ def read_ipc_page(
             f"Dataset exceeds the configured limit of {column_limit:,} columns."
         )
 
+    scan_batch_size = 2_000
+    if row_limit is not None:
+        scan_batch_size = min(scan_batch_size, row_limit + 1)
+    if cell_limit is not None:
+        max_rows_by_cells = cell_limit // max(1, schema_columns)
+        scan_batch_size = min(scan_batch_size, max(1, max_rows_by_cells + 1))
+
     try:
-        scanner = dataset.scanner(batch_size=2_000)
+        scanner = dataset.scanner(batch_size=scan_batch_size)
         batches = scanner.to_batches()
     except (pa.ArrowInvalid, pa.ArrowTypeError, OSError, ValueError) as exc:
         raise DatasetPageUnsupported(

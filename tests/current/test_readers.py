@@ -780,7 +780,8 @@ def test_ipc_page_materializes_only_requested_batch_slice(tmp_path, monkeypatch)
     )
     assert total_rows == 8
     assert frame["value"].tolist() == [4, 5]
-    assert observed["batch_size"] == 2_000
+    # The scanner batch is reduced to one row beyond the configured row cap.
+    assert observed["batch_size"] == 21
     # The scanner continues past the page to obtain an exact total row count,
     # but only the two overlapping rows are materialized for Pandas.
     assert observed["batches"] == 3
