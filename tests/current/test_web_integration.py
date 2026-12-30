@@ -455,3 +455,51 @@ def test_csv_explorer_chunked_routes_preserve_mixed_column_dtype(web_app, monkey
     assert export.status_code == 200
     assert b"1,2" in export.data
     assert b"word,3" in export.data
+
+
+
+def test_csv_data_explorer_numeric_sort_uses_disk_backed_page_reader(
+    web_app, monkeypatch
+):
+    client = web_app.test_client()
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={
+            "file": (
+                io.BytesIO(
+                    b"customer,amount,segment\n"
+                    b"A,2,retail\n"
+                    b"B,1,online\n"
+                    b"C,2,retail\n"
+                    b"D,,online\n"
+                ),
+                "sortable-sales.csv",
+            )
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 201
+    dataset = response.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Numeric CSV sorting must use the disk-backed page reader.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    sorted_page = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records"
+        "?sort_by=amount&sort_dir=asc&offset=1&limit=2"
+    )
+    assert sorted_page.status_code == 200
+    payload = sorted_page.get_json()
+    assert payload["total_rows"] == 4
+    assert [row["customer"] for row in payload["rows"]] == ["A", "C"]
+
+    descending = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records"
+        "?sort_by=amount&sort_dir=desc&offset=0&limit=3"
+    )
+    assert descending.status_code == 200
+    assert [row["customer"] for row in descending.get_json()["rows"]] == [
+        "A", "C", "B"
+    ]

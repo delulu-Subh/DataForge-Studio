@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import csv
 import json
+import numbers
+import sqlite3
 import struct
+import tempfile
 import threading
 import zipfile
 import zlib
@@ -15,6 +18,10 @@ import pandas as pd
 
 class DatasetReadError(ValueError):
     """Raised when a dataset cannot be safely parsed or exceeds limits."""
+
+
+class DatasetSortUnsupported(RuntimeError):
+    """Raised when a CSV sort cannot safely preserve the dataset's value semantics."""
 
 
 _CSV_FIELD_LIMIT_LOCK = threading.RLock()
@@ -549,6 +556,211 @@ def iter_csv_chunks(
             reader.close()
 
     return generate()
+
+
+
+def read_csv_sorted_page(
+    path: str | Path,
+    extension: str,
+    *,
+    sort_by: str,
+    ascending: bool,
+    offset: int,
+    limit: int,
+    dtype_map: dict[str, str] | None,
+    reader_options: dict[str, Any],
+    transform=None,
+    temp_dir: str | Path | None = None,
+) -> tuple[pd.DataFrame, int]:
+    """Return a stable, globally sorted CSV page using a disk-backed sort index.
+
+    Only explicitly typed integer, floating-point and boolean columns are handled
+    here. Object/string columns retain the legacy full-frame path because their
+    global inference semantics cannot be guaranteed by independently parsed
+    chunks. The temporary SQLite index stores row ordinals and sort keys only;
+    the requested page is reread from the source file, keeping row data out of
+    the sort workspace and bounding Python memory to the chunk and page sizes.
+    """
+    if not isinstance(sort_by, str) or not sort_by:
+        raise DatasetSortUnsupported("A named sort column is required.")
+    if not isinstance(ascending, bool):
+        raise DatasetSortUnsupported("Sort direction must be explicit.")
+    if isinstance(offset, bool) or int(offset) < 0:
+        raise DatasetReadError("Page offset must be a non-negative integer.")
+    page_offset = int(offset)
+    page_limit = _check_limit(limit, "page-size")
+
+    dtype = str((dtype_map or {}).get(sort_by, ""))
+    boolean_dtypes = {"bool", "boolean"}
+    integer_dtypes = {
+        "int8", "int16", "int32", "int64",
+        "Int8", "Int16", "Int32", "Int64",
+        "uint8", "uint16", "uint32",
+        "UInt8", "UInt16", "UInt32",
+    }
+    real_dtypes = {
+        "float16", "float32", "float64",
+        "Float32", "Float64",
+    }
+    if dtype in boolean_dtypes:
+        sort_kind = "integer"
+        sort_column = "sort_integer"
+    elif dtype in integer_dtypes:
+        sort_kind = "integer"
+        sort_column = "sort_integer"
+    elif dtype in real_dtypes:
+        sort_kind = "real"
+        sort_column = "sort_real"
+    else:
+        raise DatasetSortUnsupported(
+            "Global CSV sorting is streamed only for explicitly typed numeric or boolean columns."
+        )
+
+    source = Path(path)
+    selected_sequences: list[int] = []
+    schema_columns: list[str] = []
+    total_rows = 0
+    directory = Path(temp_dir) if temp_dir is not None else None
+    if directory is not None:
+        directory.mkdir(parents=True, exist_ok=True)
+
+    try:
+        with tempfile.TemporaryDirectory(
+            prefix="dataforge-sort-",
+            dir=str(directory) if directory is not None else None,
+        ) as workspace:
+            database_path = Path(workspace) / "sort-index.sqlite3"
+            connection = sqlite3.connect(str(database_path))
+            try:
+                connection.execute("PRAGMA journal_mode=OFF")
+                connection.execute("PRAGMA synchronous=OFF")
+                connection.execute("PRAGMA temp_store=FILE")
+                connection.execute("PRAGMA cache_size=-8192")
+                connection.execute(
+                    """
+                    CREATE TABLE sort_index (
+                        seq INTEGER PRIMARY KEY,
+                        is_null INTEGER NOT NULL,
+                        sort_integer INTEGER,
+                        sort_real REAL
+                    )
+                    """
+                )
+
+                chunks = iter_csv_chunks(
+                    source,
+                    extension,
+                    dtype_map=dtype_map,
+                    **reader_options,
+                )
+                for chunk in chunks:
+                    if not schema_columns:
+                        schema_columns = [str(column) for column in chunk.columns]
+                    if sort_by not in chunk.columns:
+                        raise DatasetSortUnsupported(
+                            "The requested sort column is unavailable in the normalized CSV schema."
+                        )
+                    selected = transform(chunk) if transform is not None else chunk
+                    if not isinstance(selected, pd.DataFrame):
+                        raise DatasetReadError("CSV sort filter did not return a DataFrame.")
+                    if selected.empty:
+                        continue
+
+                    batch: list[tuple[int, int, int | None, float | None]] = []
+                    for value in selected[sort_by].array:
+                        is_null = bool(pd.isna(value))
+                        integer_value = None
+                        real_value = None
+                        if not is_null:
+                            if sort_kind == "integer":
+                                if not isinstance(value, numbers.Integral):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared integer dtype."
+                                    )
+                                integer_value = int(value)
+                                if not -(2**63) <= integer_value < 2**63:
+                                    raise DatasetSortUnsupported(
+                                        "Unsigned integer values exceed SQLite's signed 64-bit sort-key range."
+                                    )
+                            else:
+                                if not isinstance(value, numbers.Real):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared floating-point dtype."
+                                    )
+                                real_value = float(value)
+                        batch.append((total_rows, int(is_null), integer_value, real_value))
+                        total_rows += 1
+
+                    connection.executemany(
+                        """
+                        INSERT INTO sort_index
+                            (seq, is_null, sort_integer, sort_real)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        batch,
+                    )
+
+                direction = "ASC" if ascending else "DESC"
+                connection.execute(
+                    f"CREATE INDEX sort_page_order ON sort_index "
+                    f"(is_null ASC, {sort_column} {direction}, seq ASC)"
+                )
+                selected_sequences = [
+                    int(row[0])
+                    for row in connection.execute(
+                        f"""
+                        SELECT seq
+                        FROM sort_index
+                        ORDER BY is_null ASC, {sort_column} {direction}, seq ASC
+                        LIMIT ? OFFSET ?
+                        """,
+                        (page_limit, page_offset),
+                    ).fetchall()
+                ]
+            finally:
+                connection.close()
+
+            if not selected_sequences:
+                return pd.DataFrame(columns=schema_columns), total_rows
+
+            sequence_to_page = {
+                sequence: page_position
+                for page_position, sequence in enumerate(selected_sequences)
+            }
+            page_parts: list[pd.DataFrame | None] = [None] * len(selected_sequences)
+            observed_rows = 0
+
+            # Re-read the source and retain only rows requested by the sorted
+            # ordinal page. Reapply the same query/filter transform so ordinals
+            # are identical to the index-building pass.
+            chunks = iter_csv_chunks(
+                source,
+                extension,
+                dtype_map=dtype_map,
+                **reader_options,
+            )
+            for chunk in chunks:
+                selected = transform(chunk) if transform is not None else chunk
+                if not isinstance(selected, pd.DataFrame):
+                    raise DatasetReadError("CSV sort filter did not return a DataFrame.")
+                chunk_start = observed_rows
+                chunk_end = chunk_start + len(selected)
+                for sequence, page_position in sequence_to_page.items():
+                    if chunk_start <= sequence < chunk_end:
+                        page_parts[page_position] = selected.iloc[
+                            [[sequence - chunk_start]]
+                        ].copy()
+                observed_rows = chunk_end
+
+            if observed_rows != total_rows or any(part is None for part in page_parts):
+                raise DatasetReadError(
+                    "Dataset contents changed while the sorted page was being prepared."
+                )
+            return pd.concat(page_parts, ignore_index=True), total_rows
+    except (DatasetReadError, DatasetSortUnsupported):
+        raise
+    except (OSError, sqlite3.Error, OverflowError, ValueError) as exc:
+        raise DatasetReadError(f"Unable to build a bounded sorted CSV page: {exc}") from exc
 
 
 def read_csv_page(
