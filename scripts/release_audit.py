@@ -69,6 +69,7 @@ REQUIRED_FILES = (
     "scripts/dataforge_maintenance_report.py",
     "scripts/check_sqlite_integrity.py",
     "scripts/benchmark_csv_parser.py",
+    "scripts/benchmark_upload_api.py",
     "scripts/run_security_audit.ps1",
     "scripts/visual_audit.py",
     "ops/backup_dataforge.ps1",
