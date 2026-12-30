@@ -64,6 +64,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
     app.config.setdefault("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
     app.config.setdefault("MAX_TOTAL_STORAGE_BYTES", 10 * 1024 * 1024 * 1024)
     app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
+    app.config.setdefault("MAX_TOTAL_ANALYSIS_RUNS", 10_000)
     app.config.setdefault("GUEST_RETENTION_DAYS", 30)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
@@ -168,6 +169,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
         "MAX_STORAGE_BYTES_PER_GUEST",
         "MAX_TOTAL_STORAGE_BYTES",
         "MAX_ANALYSIS_RUNS_PER_GUEST",
+        "MAX_TOTAL_ANALYSIS_RUNS",
         "GUEST_RETENTION_DAYS",
     ):
         if int(app.config.get(limit_name, 0)) <= 0:
