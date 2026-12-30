@@ -378,7 +378,7 @@ def test_pending_file_cleanup_removes_only_files_under_configured_roots(tmp_path
                 """INSERT INTO pending_file_cleanup
                    (id,path_key,relative_path,created_at)
                    VALUES(?,?,?,?)""",
-                (path_key, path_key + relative_path, relative_path, "now"),
+                (path_key + relative_path, path_key, relative_path, "now"),
             )
 
     result = process_pending_file_cleanup(database, roots)
