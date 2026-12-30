@@ -3,6 +3,10 @@ import json
 from .database import connect, now_iso
 
 
+class WorkspaceQuotaExceeded(RuntimeError):
+    """Raised when an owner exceeds a configured workspace resource quota."""
+
+
 class ActiveJobLimitReached(RuntimeError):
     """Raised when an atomic job reservation would exceed the configured cap."""
 
@@ -29,11 +33,36 @@ class Repository:
     def _owner_params(self):
         return (self.owner_id,) if self.owner_id is not None else ()
 
-    def create_dataset(self, record):
+    def create_dataset(self, record, *, max_datasets=None, max_storage_bytes=None):
         owner_id = self.owner_id or record.get("owner_id")
         if self.owner_id and record.get("owner_id") not in (None, self.owner_id):
             raise PermissionError("Dataset owner does not match the authenticated user.")
         with connect(self.database_path) as conn:
+            if max_datasets is not None or max_storage_bytes is not None:
+                if owner_id is None:
+                    raise ValueError("Workspace quotas require an authenticated owner ID.")
+                conn.execute("BEGIN IMMEDIATE")
+                usage = conn.execute(
+                    "SELECT COUNT(*) AS dataset_count, COALESCE(SUM(file_size),0) AS storage_bytes "
+                    "FROM datasets WHERE owner_id=?",
+                    (owner_id,),
+                ).fetchone()
+                if max_datasets is not None:
+                    dataset_limit = int(max_datasets)
+                    if dataset_limit < 1:
+                        raise ValueError("max_datasets must be a positive integer.")
+                    if int(usage["dataset_count"]) >= dataset_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"This workspace is limited to {dataset_limit} datasets."
+                        )
+                if max_storage_bytes is not None:
+                    storage_limit = int(max_storage_bytes)
+                    if storage_limit < 1:
+                        raise ValueError("max_storage_bytes must be a positive integer.")
+                    if int(usage["storage_bytes"]) + int(record["file_size"]) > storage_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"This workspace has reached its {storage_limit:,}-byte upload storage limit."
+                        )
             conn.execute(
                 """INSERT INTO datasets
                 (id,owner_id,filename,stored_name,extension,file_size,sha256,
@@ -111,7 +140,7 @@ class Repository:
             cur = conn.execute(sql, params)
             return cur.rowcount > 0
 
-    def create_job(self, job, *, max_active_jobs=None):
+    def create_job(self, job, *, max_active_jobs=None, max_analysis_runs=None):
         with connect(self.database_path) as conn:
             dataset = conn.execute(
                 "SELECT owner_id FROM datasets WHERE id=?",
@@ -123,6 +152,9 @@ class Repository:
             if self.owner_id is not None and dataset_owner != self.owner_id:
                 raise PermissionError("Dataset is not owned by the authenticated user.")
 
+            if max_active_jobs is not None or max_analysis_runs is not None:
+                conn.execute("BEGIN IMMEDIATE")
+
             if max_active_jobs is not None:
                 try:
                     limit = int(max_active_jobs)
@@ -130,12 +162,24 @@ class Repository:
                     raise ValueError("max_active_jobs must be a positive integer.") from exc
                 if isinstance(max_active_jobs, bool) or limit < 1 or str(limit) != str(max_active_jobs).strip():
                     raise ValueError("max_active_jobs must be a positive integer.")
-                conn.execute("BEGIN IMMEDIATE")
                 active_count = conn.execute(
                     "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
                 ).fetchone()[0]
                 if active_count >= limit:
                     raise ActiveJobLimitReached(limit, active_count)
+
+            if max_analysis_runs is not None and dataset_owner is not None:
+                run_limit = int(max_analysis_runs)
+                if run_limit < 1:
+                    raise ValueError("max_analysis_runs must be a positive integer.")
+                run_count = conn.execute(
+                    "SELECT COUNT(*) FROM analysis_runs WHERE owner_id=?",
+                    (dataset_owner,),
+                ).fetchone()[0]
+                if int(run_count) >= run_limit:
+                    raise WorkspaceQuotaExceeded(
+                        f"This workspace is limited to {run_limit} saved analysis reports."
+                    )
 
             conn.execute(
                 """INSERT INTO jobs
