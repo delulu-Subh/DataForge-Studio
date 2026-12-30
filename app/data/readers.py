@@ -643,6 +643,10 @@ def _preflight_jsonl(
                 columns.update(record_columns)
                 cells += record_cells
                 rows += 1
+                if max_total_cells is not None and rows * len(columns) > max_total_cells:
+                    raise DatasetReadError(
+                        f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                    )
                 if max_rows is not None and rows > max_rows:
                     raise DatasetReadError(
                         f"Dataset exceeds the configured limit of {max_rows:,} rows."
