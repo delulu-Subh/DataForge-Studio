@@ -101,7 +101,7 @@ def _can_stream_explorer_filters(dataset, filters):
     return True
 
 
-def _filter_explorer_chunk(frame, query, filters):def _filter_explorer_chunk(frame, query, filters):
+def _filter_explorer_chunk(frame, query, filters):
     """Apply the existing Data Explorer query semantics to one bounded chunk."""
     if query:
         mask = frame.astype("string").apply(
