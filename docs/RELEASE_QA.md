@@ -319,3 +319,10 @@ Tests cover the default-off state, production/persistent-storage configuration g
 Added \`scripts/benchmark_csv_parser.py\` and documented its safety bounds and interpretation in \`docs/PARSER_LOAD_BENCHMARK.md\`. It generates a deterministic local CSV fixture (or accepts a local CSV), warms the bounded reader, measures sequential parsing and performs concurrent reads of the same immutable fixture. Output includes median/p95 latency, tasks and MiB throughput, plus Python allocation peaks.
 
 The Windows QA workflow runs a small 10,000-row, eight-column sample with two concurrent parser workers. This validates the benchmark command and exercises concurrent parser reads on Windows. The benchmark is deliberately parser-only: it does not make HTTP requests or claim production upload/Flask/SQLite capacity.
+
+
+## Isolated multipart upload route benchmark
+
+Added \`scripts/benchmark_upload_api.py\`. Unlike the parser benchmark, this script creates a disposable Flask application and sends concurrent requests through the real public \`POST /api/v1/datasets/upload\` route using separate in-process test clients and guest sessions. It measures session initialization, CSRF checks, guest issuance, IP throttling, parsing, profiling, file persistence and SQLite metadata writes. It verifies each upload returned HTTP 201 and produced a unique saved dataset.
+
+The Windows QA workflow runs a small 1,000-row, six-column CSV with two concurrent clients. The test app uses a temporary database and temporary filesystem tree and is deleted at the end of the run. The benchmark does not contact Render or a deployed service, and its numbers do not represent production network, WSGI, reverse-proxy or cloud-disk capacity.
