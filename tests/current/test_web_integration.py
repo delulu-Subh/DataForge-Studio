@@ -902,3 +902,55 @@ def test_json_records_search_and_supported_filters_use_bounded_page_reader(
     result = response.get_json()
     assert result["rows"] == [{"region": "East", "amount": 30}]
     assert result["total_rows"] == 2
+
+def test_xlsx_data_explorer_search_and_filters_use_bounded_reader(
+    web_app, monkeypatch
+):
+    from openpyxl import Workbook
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["region", "amount"])
+    sheet.append(["East", 5])
+    sheet.append(["East", 20])
+    sheet.append(["East", 30])
+    sheet.append(["North", 40])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    buffer.seek(0)
+
+    uploaded = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (buffer, "regions.xlsx")},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+    assert dataset["extension"] == "xlsx"
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Filtered XLSX records must use read-only bounded iteration.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({
+        "q": "East",
+        "filters": filters,
+        "offset": 1,
+        "limit": 1,
+    })
+    response = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?{query}"
+    )
+    assert response.status_code == 200, response.get_json()
+    result = response.get_json()
+    assert result["rows"] == [{"region": "East", "amount": 30}]
+    assert result["total_rows"] == 2
+    assert result["offset"] == 1
+    assert result["limit"] == 1
