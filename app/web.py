@@ -7,7 +7,7 @@ from pathlib import Path
 import hashlib
 from flask import Blueprint, current_app, g, session, jsonify, request, render_template, redirect, url_for, send_file, abort, Response, flash
 from werkzeug.security import check_password_hash
-from .repositories import ActiveJobLimitReached, Repository
+from .repositories import ActiveJobLimitReached, Repository, WorkspaceQuotaExceeded
 from .jobs import JobDispatchError
 from .database import connect
 from .security import _csp_nonce
@@ -378,6 +378,24 @@ def _persist_uploaded_dataset(file):
         return None, "The file was uploaded but could not be profiled.", 422
 
     stat = path.stat()
+    public_quotas = str(current_app.config.get("ACCESS_MODE", "local")).lower() == "public"
+    if public_quotas:
+        owner_id = getattr(g, "dataforge_user_id", None)
+        with connect(current_app.config["DATABASE_PATH"]) as connection:
+            usage = connection.execute(
+                "SELECT COUNT(*) AS dataset_count, COALESCE(SUM(file_size),0) AS storage_bytes "
+                "FROM datasets WHERE owner_id=?",
+                (owner_id,),
+            ).fetchone()
+        if int(usage["dataset_count"]) >= int(current_app.config.get("MAX_DATASETS_PER_GUEST", 10)):
+            path.unlink(missing_ok=True)
+            return None, "This anonymous workspace has reached its dataset-count limit.", 429
+        if int(usage["storage_bytes"]) + stat.st_size > int(
+            current_app.config.get("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
+        ):
+            path.unlink(missing_ok=True)
+            return None, "This anonymous workspace has reached its upload-storage limit.", 429
+
     record = {
         "id": dataset_id,
         "filename": filename,
@@ -391,7 +409,19 @@ def _persist_uploaded_dataset(file):
         "profile": profile,
     }
     try:
-        repo().create_dataset(record)
+        if public_quotas:
+            repo().create_dataset(
+                record,
+                max_datasets=current_app.config.get("MAX_DATASETS_PER_GUEST", 10),
+                max_storage_bytes=current_app.config.get(
+                    "MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024
+                ),
+            )
+        else:
+            repo().create_dataset(record)
+    except WorkspaceQuotaExceeded as exc:
+        path.unlink(missing_ok=True)
+        return None, str(exc), 429
     except Exception:
         path.unlink(missing_ok=True)
         current_app.logger.exception("Could not persist uploaded dataset metadata")
@@ -407,6 +437,7 @@ def upload_dataset():
             400: "missing_file",
             415: "unsupported_format",
             422: "invalid_dataset",
+            429: "workspace_quota_exceeded",
             500: "upload_persistence_failed",
         }.get(status, "upload_failed")
         return jsonify({"error": error_code, "message": error}), status
@@ -553,6 +584,8 @@ def start_analysis():
         # transaction in JobManager/Repository. Do not reintroduce a
         # list_jobs()-then-submit check here: it is inherently racy.
         job = current_app.extensions["dataforge_jobs"].submit_analysis(dataset_id, config)
+    except WorkspaceQuotaExceeded as exc:
+        return jsonify({"error": "workspace_quota_exceeded", "message": str(exc)}), 429
     except ActiveJobLimitReached as exc:
         return jsonify({
             "error": "too_many_active_jobs",
