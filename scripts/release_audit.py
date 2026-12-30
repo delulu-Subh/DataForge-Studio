@@ -88,6 +88,7 @@ REQUIRED_FILES = (
     "docs/BACKUP_RESTORE.md",
     "docs/MAINTENANCE_MONITORING.md",
     "docs/PARSER_LOAD_BENCHMARK.md",
+    "docs/EXPLORER_SORT_BENCHMARK.md",
     "docs/UPLOAD_API_BENCHMARK.md",
     "docs/PARSER_FUZZING.md",
     "docs/DEFECT_REGISTER.md",
