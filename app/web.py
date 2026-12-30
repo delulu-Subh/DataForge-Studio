@@ -65,7 +65,43 @@ def _dataset_csv_dtype_map(dataset):
     }
     return dtype_map or None
 
-def _filter_explorer_chunk(frame, query, filters):
+def _can_stream_explorer_filters(dataset, filters):
+    """Keep global inference semantics for object-typed comparison filters."""
+    profiles = {
+        str(column.get("name")): str(column.get("dtype"))
+        for column in dataset.get("profile", {}).get("columns", [])
+        if column.get("name") is not None
+    }
+    comparison_operators = {"eq", "ne", "gt", "gte", "lt", "lte", "between"}
+    simple_operators = {"contains", "in", "is_null", "not_null"}
+    numeric_dtypes = {
+        "int8", "int16", "int32", "int64",
+        "uint8", "uint16", "uint32", "uint64",
+        "float16", "float32", "float64",
+        "Int8", "Int16", "Int32", "Int64",
+        "UInt8", "UInt16", "UInt32", "UInt64",
+        "Float32", "Float64", "bool", "boolean",
+    }
+    for item in filters:
+        if not isinstance(item, dict):
+            return False
+        operator = item.get("operator")
+        if operator in simple_operators:
+            continue
+        if operator in comparison_operators:
+            column = item.get("column")
+            dtype = profiles.get(str(column))
+            if dtype not in numeric_dtypes:
+                # The full-frame comparator infers numeric/date semantics using
+                # whole-column ratios; a single chunk cannot safely reproduce
+                # that threshold for object/string columns.
+                return False
+            continue
+        return False
+    return True
+
+
+def _filter_explorer_chunk(frame, query, filters):def _filter_explorer_chunk(frame, query, filters):
     """Apply the existing Data Explorer query semantics to one bounded chunk."""
     if query:
         mask = frame.astype("string").apply(
@@ -633,7 +669,7 @@ def dataset_records(dataset_id):
         if not isinstance(requested_filters, list) or len(requested_filters) > 20:
             return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
         sort_by = request.args.get("sort_by")
-        if not sort_by:
+        if not sort_by and _can_stream_explorer_filters(dataset, requested_filters):
             try:
                 offset = max(0, int(request.args.get("offset", 0)))
             except (TypeError, ValueError):
@@ -800,8 +836,8 @@ def export_dataset_view(dataset_id):
         if not isinstance(requested_filters, list) or len(requested_filters) > 20:
             return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
         sort_by = request.args.get("sort_by")
-        if not sort_by:
-            schema_columns = [
+        if not sort_by and _can_stream_explorer_filters(dataset, requested_filters):
+            schema_columns = 
                 str(column.get("name"))
                 for column in dataset["profile"].get("columns", [])
                 if column.get("name") is not None
