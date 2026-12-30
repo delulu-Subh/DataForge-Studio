@@ -23,6 +23,7 @@ from .data.readers import (
     read_json_page,
     iter_json_frames,
     iter_columnar_frames,
+    iter_excel_frames,
     read_excel_page,
     iter_csv_sorted_export,
     iter_csv_chunks,
@@ -703,6 +704,176 @@ def _iter_dataset_columnar_sorted_export(
             yield from sorted_chunks
 
     return generate()
+
+
+def _read_dataset_excel_sorted_page(
+    dataset,
+    *,
+    extension,
+    sort_by,
+    ascending,
+    offset,
+    limit,
+    transform=None,
+):
+    """Sort an XLSX/XLSM page via bounded row batches and the SQLite sort index."""
+    columns, dtype_map, datetime_dtypes = _dataset_json_dtypes(dataset)
+    temp_root = Path(current_app.config.get("TEMP_FOLDER", current_app.instance_path))
+    temp_root.mkdir(parents=True, exist_ok=True)
+    max_spool_bytes = int(current_app.config.get(
+        "MAX_SORTED_EXPORT_SPOOL_BYTES", 512 * 1024 * 1024
+    ))
+    if max_spool_bytes < 1:
+        raise DatasetReadError("The Excel sort intermediate limit must be positive.")
+    with tempfile.TemporaryDirectory(
+        prefix="dataforge-excel-sort-",
+        dir=str(temp_root),
+    ) as workspace:
+        intermediate = Path(workspace) / "normalized.csv"
+        wrote_header = False
+        source = Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"]
+        with intermediate.open("w", encoding="utf-8", newline="") as output:
+            for chunk in iter_excel_frames(
+                source,
+                extension,
+                max_rows=current_app.config["MAX_ROWS"],
+                max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+                max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+                max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
+                columns=columns,
+                dtype_map=dtype_map,
+                datetime_dtypes=datetime_dtypes,
+            ):
+                if any(
+                    isinstance(value, (dict, list, tuple, set))
+                    for row in chunk.itertuples(index=False, name=None)
+                    for value in row
+                ):
+                    raise DatasetSortUnsupported(
+                        "Nested worksheet values cannot be round-tripped through the scalar sort index."
+                    )
+                chunk.to_csv(output, index=False, header=not wrote_header)
+                wrote_header = True
+                output.flush()
+                if intermediate.stat().st_size > max_spool_bytes:
+                    raise DatasetReadError(
+                        "The normalized Excel sort file exceeded the configured "
+                        f"{max_spool_bytes:,}-byte temporary limit."
+                    )
+        if not wrote_header:
+            raise DatasetReadError("The Excel worksheet does not contain any data records.")
+        page_frame, total_rows = read_csv_sorted_page(
+            intermediate,
+            "csv",
+            sort_by=sort_by,
+            ascending=ascending,
+            offset=offset,
+            limit=limit,
+            dtype_map=dtype_map,
+            reader_options={
+                "max_rows": current_app.config["MAX_ROWS"],
+                "max_columns": current_app.config.get("MAX_COLUMNS", 500),
+                "max_total_cells": current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                "max_file_bytes": max_spool_bytes,
+                "max_field_chars": current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                "max_record_bytes": current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+            },
+            transform=transform,
+            temp_dir=temp_root,
+        )
+        for column, dtype in datetime_dtypes.items():
+            if column not in page_frame.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(page_frame[column], errors="coerce", utc=True)
+                    page_frame[column] = values.dt.tz_convert(timezone)
+                else:
+                    page_frame[column] = pd.to_datetime(
+                        page_frame[column], errors="coerce"
+                    )
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for Excel column '{column}'."
+                ) from exc
+        return page_frame, total_rows
+
+
+def _excel_sorted_records_response(dataset, extension, query, requested_filters):
+    """Handle a bounded sorted page query for XLSX/XLSM."""
+    sort_by = request.args.get("sort_by")
+    if not sort_by or not _can_stream_explorer_filters(dataset, requested_filters):
+        return None
+    schema_columns = [
+        str(column.get("name"))
+        for column in dataset.get("profile", {}).get("columns", [])
+        if column.get("name") is not None
+    ]
+    if sort_by not in schema_columns:
+        return jsonify({"error":"invalid_sort","message":"Unknown sort column."}),400
+    sort_dir = request.args.get("sort_dir", "asc")
+    if sort_dir not in {"asc", "desc"}:
+        return jsonify({"error":"invalid_sort","message":"sort_dir must be asc or desc."}),400
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (TypeError, ValueError):
+        offset = 0
+    try:
+        limit = min(200, max(1, int(request.args.get("limit", 50))))
+    except (TypeError, ValueError):
+        limit = 50
+    raw_columns = request.args.get("columns")
+    if raw_columns:
+        try:
+            visible_columns = json.loads(raw_columns)
+        except json.JSONDecodeError:
+            return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+        if (
+            not isinstance(visible_columns, list)
+            or not visible_columns
+            or any(column not in schema_columns for column in visible_columns)
+        ):
+            return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+    else:
+        visible_columns = schema_columns
+    try:
+        page_frame, total_rows = _read_dataset_excel_sorted_page(
+            dataset,
+            extension=extension,
+            sort_by=sort_by,
+            ascending=(sort_dir == "asc"),
+            offset=offset,
+            limit=limit,
+            transform=lambda frame: _filter_explorer_chunk(
+                frame, query, requested_filters
+            ),
+        )
+    except (DatasetPageUnsupported, DatasetSortUnsupported):
+        return None
+    except DatasetReadError as exc:
+        return jsonify({"error":"read_failed","message":str(exc)}),422
+    except Exception as exc:
+        from .analysis.engine import AnalysisError
+        if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+            return jsonify({"error":"invalid_filter","message":str(exc)}),400
+        current_app.logger.exception("Disk-backed Excel Data Explorer sort failed")
+        return jsonify({"error":"explorer_failed","message":str(exc)}),422
+    page_frame = page_frame.reindex(columns=visible_columns)
+    records = [
+        {str(key): _safe_cell(value) for key, value in row.items()}
+        for row in page_frame.to_dict(orient="records")
+    ]
+    return jsonify({
+        "columns": list(page_frame.columns),
+        "rows": records,
+        "total_rows": total_rows,
+        "offset": offset,
+        "limit": limit,
+    })
 
 
 def _columnar_sorted_records_response(dataset, extension, query, requested_filters):
