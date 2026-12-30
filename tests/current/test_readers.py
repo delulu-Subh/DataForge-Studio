@@ -512,3 +512,42 @@ def test_csv_chunked_page_preserves_global_object_dtype_for_mixed_column(tmp_pat
     assert [type(value) for value in page["mixed"]] == [
         type(value) for value in full.iloc[:2]["mixed"]
     ]
+
+
+
+def test_xlsx_archive_compression_ratio_is_checked_from_actual_member_stream(tmp_path):
+    import zipfile
+    from app.data.readers import _preflight_zip_container, DatasetReadError
+
+    path = tmp_path / "high-ratio.xlsx"
+    payload = b"0" * (4 * 1024 * 1024)
+    with zipfile.ZipFile(
+        path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", payload)
+
+    with pytest.raises(DatasetReadError, match="unsafe compression ratio"):
+        _preflight_zip_container(
+            path,
+            max_archive_entries=100,
+            max_expanded_bytes=8 * 1024 * 1024,
+            max_compression_ratio=10,
+        )
+
+
+def test_xlsx_actual_decompressed_size_is_bounded_before_openpyxl(tmp_path):
+    import zipfile
+    from app.data.readers import _preflight_zip_container, DatasetReadError
+
+    path = tmp_path / "expanded-stream.xlsx"
+    payload = b"data-row," * (256 * 1024)
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", payload)
+
+    with pytest.raises(DatasetReadError, match="expands beyond"):
+        _preflight_zip_container(
+            path,
+            max_archive_entries=100,
+            max_expanded_bytes=1024,
+            max_compression_ratio=10_000,
+        )
