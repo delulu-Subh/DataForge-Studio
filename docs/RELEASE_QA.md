@@ -326,3 +326,10 @@ The Windows QA workflow runs a small 10,000-row, eight-column sample with two co
 Added \`scripts/benchmark_upload_api.py\`. Unlike the parser benchmark, this script creates a disposable Flask application and sends concurrent requests through the real public \`POST /api/v1/datasets/upload\` route using separate in-process test clients and guest sessions. It measures session initialization, CSRF checks, guest issuance, IP throttling, parsing, profiling, file persistence and SQLite metadata writes. It verifies each upload returned HTTP 201 and produced a unique saved dataset.
 
 The Windows QA workflow runs a small 1,000-row, six-column CSV with two concurrent clients. The test app uses a temporary database and temporary filesystem tree and is deleted at the end of the run. The benchmark does not contact Render or a deployed service, and its numbers do not represent production network, WSGI, reverse-proxy or cloud-disk capacity.
+
+
+## Deterministic parser mutation campaign
+
+Added \`scripts/fuzz_dataset_readers.py\` and a fixed-seed regression test. It creates bounded mutated CSV, JSON and JSONL payloads (truncation, byte replacement, malformed suffixes and duplication) and exercises the production \`read_dataset\` entry point with row, column, cell, field, record and file-size limits. A case is considered safe only when it is rejected with \`DatasetReadError\` or returns a DataFrame within all configured limits. The Windows QA workflow runs 250 cases with a fixed seed.
+
+This is deterministic mutation smoke testing. It is not coverage-guided fuzzing, memory isolation, a parser sandbox, or an independent penetration test. Formal fuzzing and security assessment remain separate release gates.
