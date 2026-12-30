@@ -1262,3 +1262,129 @@ def test_xlsx_sorted_records_and_export_use_bounded_disk_readers(
     assert [int(row[1]) for row in table[1:]] == [20, 30, 40]
     page.close()
     exported.close()
+
+@pytest.mark.parametrize("extension", ["json", "jsonl", "xlsx"])
+def test_non_sorted_json_and_excel_exports_stream_bounded_filtered_rows(
+    web_app, monkeypatch, extension
+):
+    import csv
+    from openpyxl import Workbook
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    rows = [
+        {"Region": "East", "Amount": 5},
+        {"Region": "East", "Amount": 20},
+        {"Region": "East", "Amount": 30},
+        {"Region": "North", "Amount": 40},
+    ]
+    if extension in {"json", "jsonl"}:
+        payload = (
+            json.dumps(rows).encode("utf-8")
+            if extension == "json"
+            else "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+        )
+        uploaded = client.post(
+            "/api/v1/datasets/upload",
+            data={"file": (io.BytesIO(payload), f"bounded.{extension}")},
+            content_type="multipart/form-data",
+            headers=csrf_headers(client),
+        )
+    else:
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Region", "Amount"])
+        for row in rows:
+            sheet.append([row["Region"], row["Amount"]])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        workbook.close()
+        buffer.seek(0)
+        uploaded = client.post(
+            "/api/v1/datasets/upload",
+            data={"file": (buffer, "bounded.xlsx")},
+            content_type="multipart/form-data",
+            headers=csrf_headers(client),
+        )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Filtered non-sorted export must not load a full DataFrame.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({"q": "East", "filters": filters})
+    response = client.get(
+        f"/api/v1/datasets/{dataset['id']}/export?{query}"
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    data = response.get_data(as_text=True)
+    assert data.startswith("\ufeff")
+    assert data.count("\ufeff") == 1
+    table = list(csv.reader(io.StringIO(data.lstrip("\ufeff"))))
+    assert table[0] == ["Region", "Amount"]
+    assert [int(row[1]) for row in table[1:]] == [20, 30]
+    response.close()
+
+
+@pytest.mark.parametrize("extension", ["parquet", "arrow"])
+def test_non_sorted_columnar_exports_stream_bounded_filtered_rows(
+    web_app, monkeypatch, extension
+):
+    import csv
+    import pandas as pd
+    from pathlib import Path
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sales_demo.csv"
+    source_frame = pd.read_csv(sample_path)
+    original_repo_factory = __import__("app.web", fromlist=["repo"]).repo
+
+    def columnar_repo_factory():
+        repository = original_repo_factory()
+
+        class ColumnarRepository:
+            def get_dataset(self, identifier):
+                item = repository.get_dataset(identifier)
+                if item is not None:
+                    item["extension"] = extension
+                return item
+
+        return ColumnarRepository()
+
+    def bounded_columnar_frames(path, selected_extension, **kwargs):
+        assert selected_extension == extension
+        yield source_frame.iloc[:20].copy()
+        yield source_frame.iloc[20:].copy()
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Filtered non-sorted columnar export must not load a full DataFrame.")
+
+    monkeypatch.setattr("app.web.repo", columnar_repo_factory)
+    monkeypatch.setattr("app.web.iter_columnar_frames", bounded_columnar_frames)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 30}
+    ])
+    query = urlencode({"q": "East", "filters": filters})
+    response = client.get(f"/api/v1/datasets/{dataset_id}/export?{query}")
+    assert response.status_code == 200, response.get_data(as_text=True)
+    data = response.get_data(as_text=True)
+    assert data.startswith("\ufeff")
+    table = list(csv.reader(io.StringIO(data.lstrip("\ufeff"))))
+    index = table[0].index("Amount")
+    expected = source_frame.loc[
+        source_frame["Amount"].gt(30)
+        & source_frame.astype("string").apply(
+            lambda column: column.str.contains("East", case=False, na=False, regex=False)
+        ).any(axis=1),
+        "Amount",
+    ].tolist()
+    assert [float(row[index]) for row in table[1:]] == [float(value) for value in expected]
+    response.close()
