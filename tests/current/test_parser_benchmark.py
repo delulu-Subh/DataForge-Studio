@@ -53,8 +53,8 @@ def test_parser_benchmark_rejects_unbounded_dimensions(tmp_path):
     with pytest.raises(ValueError, match="2,500,000 cells"):
         run_benchmark(
             fixture,
-            expected_rows=2_500_001,
-            expected_columns=1,
+            expected_rows=250_000,
+            expected_columns=11,
             concurrency=1,
             iterations=1,
             max_file_bytes=1024 * 1024,
