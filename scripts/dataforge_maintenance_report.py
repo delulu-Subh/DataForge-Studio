@@ -211,6 +211,8 @@ def evaluate_thresholds(
     max_oldest_cleanup_hours: float = 24.0,
     max_queued_jobs: int = 25,
     max_oldest_queued_hours: float = 1.0,
+    max_oldest_running_hours: float = 2.0,
+    max_failed_jobs_last_24h: int = 10,
     max_disk_used_percent: float = 90.0,
 ) -> list[str]:
     alerts: list[str] = []
@@ -241,6 +243,17 @@ def evaluate_thresholds(
             f"Oldest queued job is {oldest_queued} hours old "
             f"(threshold {max_oldest_queued_hours})."
         )
+    oldest_running = jobs["oldest_running_hours"]
+    if oldest_running is not None and oldest_running > max_oldest_running_hours:
+        alerts.append(
+            f"Oldest running job is {oldest_running} hours old "
+            f"(threshold {max_oldest_running_hours})."
+        )
+    if jobs["failed_last_24h"] > max_failed_jobs_last_24h:
+        alerts.append(
+            f"Failed jobs in the last 24 hours {jobs['failed_last_24h']} exceed "
+            f"{max_failed_jobs_last_24h}."
+        )
     if disk["disk_used_percent"] > max_disk_used_percent:
         alerts.append(
             f"Disk usage {disk['disk_used_percent']}% exceeds {max_disk_used_percent}%."
@@ -265,6 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-oldest-cleanup-hours", type=float, default=24.0)
     parser.add_argument("--max-queued-jobs", type=int, default=25)
     parser.add_argument("--max-oldest-queued-hours", type=float, default=1.0)
+    parser.add_argument("--max-oldest-running-hours", type=float, default=2.0)
+    parser.add_argument("--max-failed-jobs-last-24h", type=int, default=10)
     parser.add_argument("--max-disk-used-percent", type=float, default=90.0)
     args = parser.parse_args(argv)
 
@@ -272,12 +287,14 @@ def main(argv: list[str] | None = None) -> int:
         args.max_pending_cleanups,
         args.max_failed_cleanup_items,
         args.max_queued_jobs,
+        args.max_failed_jobs_last_24h,
     )
     if any(value < 0 for value in thresholds):
         parser.error("Count thresholds must be non-negative.")
     if any(value < 0 for value in (
         args.max_oldest_cleanup_hours,
         args.max_oldest_queued_hours,
+        args.max_oldest_running_hours,
         args.max_disk_used_percent,
     )):
         parser.error("Age and disk thresholds must be non-negative.")
@@ -311,6 +328,8 @@ def main(argv: list[str] | None = None) -> int:
         max_oldest_cleanup_hours=args.max_oldest_cleanup_hours,
         max_queued_jobs=args.max_queued_jobs,
         max_oldest_queued_hours=args.max_oldest_queued_hours,
+        max_oldest_running_hours=args.max_oldest_running_hours,
+        max_failed_jobs_last_24h=args.max_failed_jobs_last_24h,
         max_disk_used_percent=args.max_disk_used_percent,
     )
     report["alerts"] = alerts
