@@ -2,6 +2,8 @@
 
 These scripts protect the local SQLite/filesystem deployment. They are an operator workflow, not an automatic off-site backup service. The application must be stopped while taking a backup or restoring it.
 
+**Render Free limitation:** these Windows scripts do not access or back up the running Render service. Render Free uses an ephemeral filesystem, so local SQLite state, uploads and reports may be lost on idle spin-down, restart or redeploy before an operator can export them. Do not treat local backup scripts or downloaded exports as a production disaster-recovery system for the Free demo.
+
 ## What is included
 
 The archive contains:
