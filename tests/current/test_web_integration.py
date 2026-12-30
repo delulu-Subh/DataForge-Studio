@@ -755,3 +755,45 @@ def test_json_preview_and_unfiltered_records_use_bounded_page_reader(
     assert records.status_code == 200, records.get_json()
     assert records.get_json()["rows"] == preview.get_json()["rows"]
     assert records.get_json()["total_rows"] == 3
+
+
+
+def test_xlsx_preview_and_unfiltered_records_use_bounded_page_reader(
+    web_app, monkeypatch
+):
+    from openpyxl import Workbook
+
+    client = web_app.test_client()
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["customer", "amount"])
+    sheet.append(["A", 10])
+    sheet.append(["B", 20])
+    sheet.append(["C", 30])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    buffer.seek(0)
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (buffer, "sales.xlsx")},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 201, response.get_json()
+    dataset = response.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("XLSX preview and records must use the bounded page reader.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    preview = client.get(
+        f"/api/v1/datasets/{dataset['id']}/preview?offset=1&limit=1"
+    )
+    assert preview.status_code == 200, preview.get_json()
+    records = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?offset=1&limit=1"
+    )
+    assert records.status_code == 200, records.get_json()
+    assert records.get_json()["rows"] == preview.get_json()["rows"]
+    assert records.get_json()["total_rows"] == 3

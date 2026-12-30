@@ -987,3 +987,87 @@ def test_json_page_declines_duplicate_data_arrays_to_legacy_reader(tmp_path):
             columns=["value"],
             dtype_map={"value": "int64"},
         )
+
+
+
+def test_excel_page_reads_requested_xlsx_rows_with_saved_dtypes(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from openpyxl import Workbook
+    from app.data.readers import read_excel_page
+
+    path = tmp_path / "page.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["customer", "amount", "when"])
+    sheet.append(["A", 10, None])
+    sheet.append(["B", 20, None])
+    sheet.append(["C", 30, None])
+    sheet.append([None, None, None])
+    workbook.save(path)
+    workbook.close()
+
+    frame, total_rows = read_excel_page(
+        path,
+        "xlsx",
+        offset=1,
+        limit=1,
+        max_rows=100,
+        max_columns=10,
+        max_total_cells=1_000,
+        max_file_bytes=100_000,
+        max_archive_entries=100,
+        max_expanded_bytes=1_000_000,
+        max_compression_ratio=1_000,
+        columns=["customer", "amount", "when"],
+        dtype_map={"customer": "object", "amount": "int64"},
+    )
+    assert total_rows == 3
+    assert frame.to_dict(orient="records") == [
+        {"customer": "B", "amount": 20, "when": None}
+    ]
+    assert str(frame["customer"].dtype) == "object"
+    assert str(frame["amount"].dtype) == "int64"
+
+
+def test_excel_page_declines_xls_and_rejects_profile_header_mismatch(tmp_path):
+    from openpyxl import Workbook
+    from app.data.readers import DatasetPageUnsupported, read_excel_page
+
+    path = tmp_path / "page.xlsx"
+    workbook = Workbook()
+    workbook.active.append(["actual", "header"])
+    workbook.active.append([1, 2])
+    workbook.save(path)
+    workbook.close()
+
+    with pytest.raises(DatasetPageUnsupported, match="Bounded Excel pages"):
+        read_excel_page(
+            path.with_suffix(".xls"),
+            "xls",
+            offset=0,
+            limit=1,
+            max_rows=10,
+            max_columns=10,
+            max_total_cells=100,
+            max_file_bytes=100_000,
+            max_archive_entries=100,
+            max_expanded_bytes=1_000_000,
+            max_compression_ratio=1_000,
+            columns=["actual", "header"],
+        )
+
+    with pytest.raises(DatasetPageUnsupported, match="header differs"):
+        read_excel_page(
+            path,
+            "xlsx",
+            offset=0,
+            limit=1,
+            max_rows=10,
+            max_columns=10,
+            max_total_cells=100,
+            max_file_bytes=100_000,
+            max_archive_entries=100,
+            max_expanded_bytes=1_000_000,
+            max_compression_ratio=1_000,
+            columns=["wrong", "header"],
+        )
