@@ -6,6 +6,7 @@ It never initializes or mutates the application database.
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -14,7 +15,6 @@ import shutil
 import sqlite3
 import sys
 from typing import Any
-from urllib.parse import quote
 
 from app.config import Config
 
@@ -48,7 +48,7 @@ def _age_hours(value: str | None, now: datetime) -> float | None:
 def _readonly_connection(database: Path) -> sqlite3.Connection:
     if not database.is_file():
         raise FileNotFoundError(f"DataForge SQLite database not found: {database}")
-    uri = f"file:{quote(database.as_posix(), safe='/:')}?mode=ro"
+    uri = f"{database.as_uri()}?mode=ro"
     connection = sqlite3.connect(uri, uri=True, timeout=10)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA query_only=ON")
@@ -106,7 +106,7 @@ def collect_report(
         for key, value in roots.items()
     }
 
-    with _readonly_connection(database) as connection:
+    with closing(_readonly_connection(database)) as connection:
         quick_check_rows = connection.execute("PRAGMA quick_check").fetchall()
         quick_check = [str(row[0]) for row in quick_check_rows]
 
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         max_disk_used_percent=args.max_disk_used_percent,
     )
     report["alerts"] = alerts
-    report["status"] = "warning" if alerts and args.check else "ok"
+    report["status"] = ("warning" if alerts else "ok") if args.check else "observed"
 
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
