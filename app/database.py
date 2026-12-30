@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS auth_login_throttles (
  window_started_at TEXT NOT NULL,
  locked_until TEXT
 );
+CREATE TABLE IF NOT EXISTS auth_login_ip_throttles (
+ ip_hash TEXT PRIMARY KEY,
+ failures INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL,
+ locked_until TEXT
+);
 CREATE TABLE IF NOT EXISTS public_guest_issuance (
  ip_hash TEXT PRIMARY KEY,
  issued_count INTEGER NOT NULL DEFAULT 0,
