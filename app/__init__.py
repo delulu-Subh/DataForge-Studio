@@ -144,6 +144,15 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_ROWS", 0)) <= 0:
         raise RuntimeError("MAX_ROWS must be a positive integer.")
 
+    if int(app.config.get("MAX_COLUMNS", 0)) <= 0:
+        raise RuntimeError("MAX_COLUMNS must be a positive integer.")
+
+    if int(app.config.get("MAX_TOTAL_CELLS", 0)) <= 0:
+        raise RuntimeError("MAX_TOTAL_CELLS must be a positive integer.")
+
+    if int(app.config.get("PUBLIC_GUEST_CREATIONS_PER_HOUR", 0)) <= 0:
+        raise RuntimeError("PUBLIC_GUEST_CREATIONS_PER_HOUR must be a positive integer.")
+
     if int(app.config.get("JOB_WORKERS", 0)) <= 0:
         raise RuntimeError("JOB_WORKERS must be a positive integer.")
 
