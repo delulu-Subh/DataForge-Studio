@@ -22,6 +22,7 @@ from .data.readers import (
     iter_csv_chunks,
     DatasetReadError,
     DatasetSortUnsupported,
+    DatasetPageUnsupported,
 )
 from .data.profiling import build_profile
 from .analysis.validators import default_config, AnalysisValidationError
