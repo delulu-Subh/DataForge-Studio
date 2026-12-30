@@ -110,16 +110,18 @@ def run_analysis(frame, profile, config, dataset_id, run_id, max_chart_points=15
     if question_answer and question_answer["supported"]:
         findings.append({"finding_id": "finding_question_answer", "type": "custom_question", "title": "Answer to the selected analytical question", "description": question_answer["answer"], "evidence": question_answer["evidence"], "sample_size": question_answer["evidence"].get("sample_size", len(working)), "confidence": None, "limitations": question_answer["limitations"], "source_analysis": question_answer["method"]})
     warnings = list(custom_metric_warnings)
-    suppressed_correlation_pairs = [
+    suppressed_spearman_pairs = [
         pair for pair in correlations.get("pairs", [])
-        if pair.get("inference_status") == "descriptive_only_p_values_suppressed"
+        if pair.get("spearman_p") is None
+        and pair.get("pearson_p") is not None
+        and pair.get("sample_size", 0) < SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE
     ]
-    if suppressed_correlation_pairs:
+    if suppressed_spearman_pairs:
         warnings.append(
-            f"Inferential correlation p-values were suppressed for "
-            f"{len(suppressed_correlation_pairs):,} pair(s) with fewer than "
-            f"{CORRELATION_INFERENCE_MIN_SAMPLE_SIZE:,} pairwise-complete observations. "
-            "Pearson and Spearman coefficients remain descriptive only for those pairs."
+            f"Spearman p-values were suppressed for "
+            f"{len(suppressed_spearman_pairs):,} pair(s) with fewer than "
+            f"{SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE:,} pairwise-complete observations. "
+            "Pearson p-values remain available where their assumptions are appropriate."
         )
     for test in statistical_tests:
         for warning_key in ("reliability_warning", "distribution_warning"):
@@ -385,8 +387,9 @@ def _correlations(frame, numeric_cols):
         "family_definition": (
             "One family containing every valid Pearson and Spearman correlation "
             "p-value across eligible numeric-column pairs reported in this run. "
-            "The two correlation methods are adjusted together. P-values are "
-            "suppressed for pairs with fewer than 501 pairwise-complete observations."
+            "The two correlation methods are adjusted together. Spearman p-values "
+            "are suppressed below 501 pairwise-complete observations; Pearson p-values "
+            "are retained from n >= 3 under their stated distributional assumptions."
         ),
         "alpha": 0.05,
         "minimum_sample_size_for_inference": {"pearson": 3, "spearman": SPEARMAN_INFERENCE_MIN_SAMPLE_SIZE},
