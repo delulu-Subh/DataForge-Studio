@@ -24,9 +24,31 @@ The command can also run on Linux or macOS with the same Python environment:
 python scripts/expire_guest_workspaces.py --days 30
 ```
 
-Schedule this command daily through an operator-controlled scheduler that
-executes in the web service's storage context. Do not run it from a separate
-ephemeral machine or a separate service with a different local disk.
+### Render: in-process daily maintenance
+
+The Render Blueprint enables the opt-in maintenance worker in the existing
+single Gunicorn web worker. It waits five minutes after startup, then runs a
+bounded guest-retention sweep every 24 hours. The thread uses the same configured
+SQLite database and persistent disk as guest requests; it does not create a
+second Render service or rely on cross-service disk sharing.
+
+The worker expires at most 100 inactive guest workspaces per pass and retries
+up to 1,000 pending filesystem-cleanup entries. If a workspace still has a
+running job, it requests cancellation and defers deletion until a later pass.
+The first pass is delayed so web startup and readiness are not blocked.
+
+The in-process worker is fail-closed and can only be enabled in production
+public mode with persistent storage required and DEBUG disabled. It is intended
+for the single-worker Render topology in the Blueprint. Keep the web process
+at one Gunicorn worker when enabling it; multiple web processes would start
+multiple independent timers.
+
+### Other deployments: operator scheduler
+
+For deployments where the in-process worker is not enabled, schedule the CLI
+command daily on the **same host and persistent storage mount used by the web
+service**. Do not run it from a separate ephemeral machine or a service with
+a different local disk.
 
 ## Safety and retry behavior
 
@@ -42,9 +64,10 @@ ephemeral machine or a separate service with a different local disk.
 - The command exits non-zero if cleanup failures remain; inspect application
   logs and the cleanup queue before treating a sweep as complete.
 
-The Render blueprint sets `DATAFORGE_GUEST_RETENTION_DAYS=30`, but this is
-the retention policy value, not a configured scheduler. A daily maintenance
-schedule must be provisioned and verified separately.
+The Render Blueprint sets `DATAFORGE_GUEST_RETENTION_DAYS=30` and enables
+`DATAFORGE_MAINTENANCE_WORKER_ENABLED=1` with a 24-hour interval. The worker
+can be disabled by setting that flag to `0`; when disabled, use the operator
+scheduler described above.
 
 
 ## Read-only maintenance report
