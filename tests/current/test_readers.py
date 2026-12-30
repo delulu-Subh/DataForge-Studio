@@ -210,3 +210,160 @@ def test_total_cell_limit_rejects_large_table(tmp_path):
     path.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
     with pytest.raises(DatasetReadError, match="configured limit of 3 cells"):
         read_dataset(path, max_total_cells=3)
+
+
+def test_csv_column_preflight_rejects_before_pandas_allocation(tmp_path, monkeypatch):
+    path = tmp_path / "wide-preflight.csv"
+    path.write_text("a,b,c\n1,2,3\n", encoding="utf-8")
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run before column preflight.")
+
+    monkeypatch.setattr(pd, "read_csv", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="limit of 2 columns"):
+        read_dataset(path, max_columns=2)
+
+
+def test_csv_field_size_limit_rejects_before_dataframe_parse(tmp_path):
+    path = tmp_path / "large-field.csv"
+    path.write_text("value\n" + ("x" * 100) + "\n", encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="field exceeds the configured size limit"):
+        read_dataset(path, max_field_chars=16)
+
+
+def test_csv_logical_record_byte_limit_is_enforced(tmp_path):
+    path = tmp_path / "large-record.csv"
+    path.write_text("a,b\n" + ("x" * 60) + ",1\n", encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="record exceeds the configured"):
+        read_dataset(path, max_record_bytes=24)
+
+
+def test_csv_total_cell_limit_is_checked_during_preflight(tmp_path, monkeypatch):
+    path = tmp_path / "too-many-cells.csv"
+    path.write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run before cell preflight.")
+
+    monkeypatch.setattr(pd, "read_csv", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="limit of 3 cells"):
+        read_dataset(path, max_total_cells=3)
+
+
+def test_json_record_size_limit_rejects_before_dataframe_creation(tmp_path):
+    path = tmp_path / "oversized-record.json"
+    path.write_text('[{"value":"' + ("x" * 200) + '"}]', encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="character record limit"):
+        read_dataset(path, max_rows=10, max_record_bytes=40)
+
+
+def test_json_cell_limit_uses_union_of_irregular_record_columns(tmp_path):
+    path = tmp_path / "irregular.json"
+    path.write_text(
+        '[{"a":1,"b":2},{"a":3,"c":4}]',
+        encoding="utf-8",
+    )
+    with pytest.raises(DatasetReadError, match="limit of 5 cells"):
+        read_dataset(path, max_rows=10, max_total_cells=5)
+
+
+def test_jsonl_column_preflight_rejects_before_pandas(tmp_path, monkeypatch):
+    path = tmp_path / "wide.jsonl"
+    path.write_text('{"a":1,"b":2}\n{"c":3}\n', encoding="utf-8")
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run before JSONL preflight.")
+
+    monkeypatch.setattr(pd, "read_json", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="limit of 2 columns"):
+        read_dataset(path, max_columns=2)
+
+
+def test_jsonl_record_byte_limit_is_enforced(tmp_path):
+    path = tmp_path / "large-line.jsonl"
+    path.write_text('{"value":"' + ("x" * 100) + '"}\n', encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="record exceeds the configured"):
+        read_dataset(path, max_record_bytes=32)
+
+
+def test_xlsx_zip_expansion_limit_is_checked_before_openpyxl(tmp_path, monkeypatch):
+    import zipfile
+
+    path = tmp_path / "expanded.xlsx"
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", "x" * 10_000)
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run before ZIP preflight.")
+
+    monkeypatch.setattr(pd, "read_excel", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="expands beyond"):
+        read_dataset(path, extension="xlsx", max_expanded_bytes=1_000)
+
+
+def test_xlsx_column_dimensions_reject_before_pandas(tmp_path, monkeypatch):
+    from openpyxl import Workbook
+
+    path = tmp_path / "wide.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["a", "b", "c"])
+    sheet.append([1, 2, 3])
+    workbook.save(path)
+    workbook.close()
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run before worksheet dimension checks.")
+
+    monkeypatch.setattr(pd, "read_excel", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="limit of 2 columns"):
+        read_dataset(path, max_columns=2)
+
+
+def test_file_size_limit_is_checked_before_format_dispatch(tmp_path, monkeypatch):
+    path = tmp_path / "large.csv"
+    path.write_text("a\n" + ("x" * 100), encoding="utf-8")
+
+    def pandas_must_not_run(*args, **kwargs):
+        raise AssertionError("Pandas must not run after file-size rejection.")
+
+    monkeypatch.setattr(pd, "read_csv", pandas_must_not_run)
+    with pytest.raises(DatasetReadError, match="upload limit of 10 bytes"):
+        read_dataset(path, max_file_bytes=10)
+
+
+def test_parquet_metadata_width_rejects_before_batch_reads(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    path = tmp_path / "wide.parquet"
+    path.write_bytes(b"fake parquet")
+
+    class Metadata:
+        num_columns = 4
+        num_rows = 10
+        num_row_groups = 1
+
+        @staticmethod
+        def row_group(index):
+            return types.SimpleNamespace(total_byte_size=100)
+
+    class FakeParquetFile:
+        metadata = Metadata()
+        schema_arrow = object()
+
+        def __init__(self, source):
+            self.source = source
+
+        def iter_batches(self, batch_size):
+            raise AssertionError("Parquet batches must not be read after metadata rejection.")
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pq = types.ModuleType("pyarrow.parquet")
+    fake_pq.ParquetFile = FakeParquetFile
+    fake_pa.parquet = fake_pq
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", fake_pq)
+
+    with pytest.raises(DatasetReadError, match="limit of 2 columns"):
+        read_dataset(path, extension="parquet", max_columns=2)
