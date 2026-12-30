@@ -1551,6 +1551,126 @@ def _read_parquet(
         max_columns=max_columns, max_total_cells=max_total_cells,
     )
 
+
+
+def read_parquet_page(
+    path: str | Path,
+    *,
+    offset: int,
+    limit: int,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+    max_expanded_bytes: int,
+) -> tuple[pd.DataFrame, int]:
+    """Read a Parquet preview page from bounded Arrow batches after metadata preflight."""
+    if isinstance(offset, bool) or int(offset) < 0:
+        raise DatasetReadError("Page offset must be a non-negative integer.")
+    page_offset = int(offset)
+    page_limit = _check_limit(limit, "page-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    expanded_limit = _check_limit(max_expanded_bytes, "expanded-size")
+    source = Path(path)
+
+    try:
+        metadata_stat = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect Parquet file: {exc}") from exc
+    if file_limit is not None and metadata_stat.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    original_signature = (
+        int(metadata_stat.st_dev),
+        int(metadata_stat.st_ino),
+        int(metadata_stat.st_size),
+        int(metadata_stat.st_mtime_ns),
+        int(metadata_stat.st_ctime_ns),
+    )
+
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError as exc:
+        raise DatasetReadError(
+            "Parquet reading with safety limits requires the optional pyarrow package."
+        ) from exc
+
+    try:
+        parquet_file = pq.ParquetFile(source)
+        metadata = getattr(parquet_file, "metadata", None)
+        schema = getattr(parquet_file, "schema_arrow", None)
+        if metadata is None or schema is None:
+            raise DatasetReadError("Parquet metadata is unavailable; bounded pagination is not supported.")
+
+        columns = int(metadata.num_columns)
+        total_rows = int(metadata.num_rows)
+        schema_columns = int(getattr(schema, "num_fields", columns))
+        if column_limit is not None and columns > column_limit:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {column_limit:,} columns."
+            )
+        if row_limit is not None and total_rows > row_limit:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {row_limit:,} rows."
+            )
+        if cell_limit is not None and total_rows * schema_columns > cell_limit:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {cell_limit:,} cells."
+            )
+
+        expanded_bytes = sum(
+            int(metadata.row_group(index).total_byte_size)
+            for index in range(int(metadata.num_row_groups))
+        )
+        if expanded_limit is not None and expanded_bytes > expanded_limit:
+            raise DatasetReadError(
+                f"Parquet data expands beyond the configured {expanded_limit:,}-byte safety limit."
+            )
+
+        batch_size = min(2_000, max(1, page_limit))
+        page_end = page_offset + page_limit
+        row_cursor = 0
+        selected_batches: list[Any] = []
+        for batch in parquet_file.iter_batches(batch_size=batch_size):
+            batch_rows = int(batch.num_rows)
+            batch_end = row_cursor + batch_rows
+            if batch_end > page_offset and row_cursor < page_end:
+                slice_start = max(0, page_offset - row_cursor)
+                slice_end = min(batch_rows, page_end - row_cursor)
+                if slice_end > slice_start:
+                    selected_batches.append(
+                        batch.slice(slice_start, slice_end - slice_start)
+                    )
+            row_cursor = batch_end
+            if row_cursor >= page_end:
+                break
+
+        table = pa.Table.from_batches(selected_batches, schema=schema)
+        frame = table.to_pandas()
+
+        current_stat = source.stat()
+        current_signature = (
+            int(current_stat.st_dev),
+            int(current_stat.st_ino),
+            int(current_stat.st_size),
+            int(current_stat.st_mtime_ns),
+            int(current_stat.st_ctime_ns),
+        )
+        if current_signature != original_signature:
+            raise DatasetReadError(
+                "Dataset contents changed while the Parquet page was being prepared."
+            )
+        return frame, total_rows
+    except DatasetReadError:
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Could not read a bounded Parquet page: {exc}") from exc
+
 def _read_ipc(
     path: Path,
     max_rows: int | None,

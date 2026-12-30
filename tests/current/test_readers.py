@@ -581,3 +581,129 @@ def test_xlsx_preflight_catches_understated_central_directory_expansion(tmp_path
             max_expanded_bytes=1024,
             max_compression_ratio=100_000,
         )
+
+
+
+def test_parquet_page_materializes_only_the_requested_batch_slice(tmp_path, monkeypatch):
+    import sys
+    import types
+    from app.data.readers import read_parquet_page
+
+    path = tmp_path / "paged.parquet"
+    path.write_bytes(b"mock parquet marker")
+    observed = {"batch_size": None, "batches_yielded": 0, "converted_rows": 0}
+
+    class FakeBatch:
+        def __init__(self, values):
+            self.values = list(values)
+            self.num_rows = len(self.values)
+
+        def slice(self, offset, length):
+            return FakeBatch(self.values[offset:offset + length])
+
+    class FakeMetadata:
+        num_columns = 1
+        num_rows = 8
+        num_row_groups = 1
+
+        def row_group(self, index):
+            return types.SimpleNamespace(total_byte_size=64)
+
+    class FakeSchema:
+        num_fields = 1
+
+    class FakeParquetFile:
+        metadata = FakeMetadata()
+        schema_arrow = FakeSchema()
+
+        def __init__(self, source):
+            self.source = source
+
+        def iter_batches(self, batch_size):
+            observed["batch_size"] = batch_size
+            for values in ([1, 2, 3], [4, 5, 6], [7, 8]):
+                observed["batches_yielded"] += 1
+                yield FakeBatch(values)
+
+    class FakeTable:
+        def __init__(self, values):
+            self.values = values
+
+        @staticmethod
+        def from_batches(batches, schema=None):
+            values = [value for batch in batches for value in batch.values]
+            observed["converted_rows"] = len(values)
+            return FakeTable(values)
+
+        def to_pandas(self):
+            return pd.DataFrame({"value": self.values})
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pa.Table = FakeTable
+    fake_pq = types.ModuleType("pyarrow.parquet")
+    fake_pq.ParquetFile = FakeParquetFile
+    fake_pa.parquet = fake_pq
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", fake_pq)
+
+    frame, total_rows = read_parquet_page(
+        path,
+        offset=3,
+        limit=2,
+        max_rows=10,
+        max_columns=2,
+        max_total_cells=20,
+        max_file_bytes=1_000,
+        max_expanded_bytes=1_000,
+    )
+    assert total_rows == 8
+    assert frame["value"].tolist() == [4, 5]
+    assert observed["batch_size"] == 2
+    assert observed["batches_yielded"] == 2
+    assert observed["converted_rows"] == 2
+
+
+def test_parquet_page_enforces_metadata_limits_before_batch_reads(tmp_path, monkeypatch):
+    import sys
+    import types
+    from app.data.readers import read_parquet_page
+
+    path = tmp_path / "wide.parquet"
+    path.write_bytes(b"mock parquet marker")
+    observed = {"batches": 0}
+
+    class FakeMetadata:
+        num_columns = 3
+        num_rows = 10
+        num_row_groups = 1
+
+        def row_group(self, index):
+            return types.SimpleNamespace(total_byte_size=64)
+
+    class FakeParquetFile:
+        metadata = FakeMetadata()
+        schema_arrow = types.SimpleNamespace(num_fields=3)
+
+        def iter_batches(self, batch_size):
+            observed["batches"] += 1
+            yield None
+
+    fake_pa = types.ModuleType("pyarrow")
+    fake_pq = types.ModuleType("pyarrow.parquet")
+    fake_pq.ParquetFile = FakeParquetFile
+    fake_pa.parquet = fake_pq
+    monkeypatch.setitem(sys.modules, "pyarrow", fake_pa)
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", fake_pq)
+
+    with pytest.raises(DatasetReadError, match="configured limit of 2 columns"):
+        read_parquet_page(
+            path,
+            offset=0,
+            limit=5,
+            max_rows=20,
+            max_columns=2,
+            max_total_cells=100,
+            max_file_bytes=1_000,
+            max_expanded_bytes=1_000,
+        )
+    assert observed["batches"] == 0
