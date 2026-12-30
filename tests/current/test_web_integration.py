@@ -263,3 +263,67 @@ def test_failed_job_can_be_resubmitted_with_its_saved_configuration(
     new_job = client.get(f"/api/v1/jobs/{new_id}").get_json()["job"]
     assert new_job["status"] == "queued"
     assert new_job["config"] == config
+
+
+
+def test_csv_data_explorer_preview_records_and_export_use_bounded_readers(
+    web_app, monkeypatch
+):
+    import csv
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError(
+            "Unfiltered CSV preview, records and export must use bounded chunk readers."
+        )
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    preview = client.get(
+        f"/api/v1/datasets/{dataset_id}/preview?offset=2&limit=3"
+    )
+    assert preview.status_code == 200
+    preview_payload = preview.get_json()
+    assert len(preview_payload["rows"]) == 3
+    assert preview_payload["offset"] == 2
+    assert preview_payload["total_rows"] == dataset["row_count"]
+
+    records = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?offset=2&limit=3"
+    )
+    assert records.status_code == 200
+    records_payload = records.get_json()
+    assert records_payload["rows"] == preview_payload["rows"]
+    assert records_payload["total_rows"] == dataset["row_count"]
+
+    exported = client.get(f"/api/v1/datasets/{dataset_id}/export")
+    assert exported.status_code == 200
+    assert exported.mimetype == "text/csv"
+    assert exported.data.startswith(b"\xef\xbb\xbf")
+    assert exported.data.count(b"\xef\xbb\xbf") == 1
+
+    table = list(csv.reader(io.StringIO(exported.data.decode("utf-8-sig"))))
+    assert len(table) == dataset["row_count"] + 1
+    assert table[0] == [
+        column["name"] for column in dataset["profile"]["columns"]
+    ]
+
+
+def test_csv_data_explorer_empty_page_preserves_schema(web_app):
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    response = client.get(
+        f"/api/v1/datasets/{dataset_id}/records?offset=100000&limit=10"
+    )
+    assert response.status_code == 200
+    payload = response.get_json()
+    assert payload["rows"] == []
+    assert payload["total_rows"] == dataset["row_count"]
+    assert payload["columns"] == [
+        column["name"] for column in dataset["profile"]["columns"]
+    ]
