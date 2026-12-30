@@ -163,6 +163,11 @@ def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
 
     with connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # Keep the limiter table bounded as old client windows expire.
+        conn.execute(
+            "DELETE FROM public_guest_issuance WHERE window_started_at < ?",
+            (cutoff_text,),
+        )
         existing = conn.execute("SELECT id FROM users WHERE id=?", (guest_user_id,)).fetchone()
         if not existing:
             bucket = conn.execute(
