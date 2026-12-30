@@ -272,3 +272,37 @@ def test_saved_analysis_run_quota_is_checked_before_job_insert(tmp_path):
             max_analysis_runs=1,
         )
     assert repo.get_job("job1") is None
+
+
+def test_dataset_deletion_requests_cancellation_for_all_active_jobs(tmp_path):
+    database = tmp_path / "delete-active-jobs.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("owner", "owner@example.invalid", "now"),
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                row_count,column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("d1", "owner", "data.csv", "d1.csv", "csv", 1, "hash",
+             1, 1, "now", "{}"),
+        )
+
+    repo = Repository(database, owner_id="owner")
+    for job_id, status in (("queued", "queued"), ("running", "running")):
+        repo.create_job({
+            "id": job_id, "dataset_id": "d1", "status": status,
+            "progress": 10, "stage": status, "config": {},
+            "created_at": "now", "updated_at": "now",
+        })
+
+    result = repo.cancel_active_jobs_for_dataset("d1")
+    assert result["queued_cancelled"] == ["queued"]
+    assert result["running_cancelling"] == ["running"]
+    assert repo.get_job("queued")["status"] == "cancelled"
+    assert repo.get_job("running")["cancel_requested"] == 1
