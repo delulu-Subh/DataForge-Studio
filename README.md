@@ -51,6 +51,8 @@ See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific b
 
 Windows operator scripts create verified ZIP snapshots of the SQLite/filesystem state, write SHA-256 sidecars, apply local retention, and validate archives before restore. Restore creates a verified pre-restore safety archive and rolls back both instance and reports directories if installation fails. See [Backup and Restore](docs/BACKUP_RESTORE.md). These scripts do not schedule backups or provide off-site storage.
 
+A read-only operational report checks job queues, failed cleanup items, guest-retention candidates, SQLite integrity and disk pressure. See [Maintenance Monitoring](docs/MAINTENANCE_MONITORING.md).
+
 ## Windows installation
 
 Open PowerShell in the extracted project directory:
