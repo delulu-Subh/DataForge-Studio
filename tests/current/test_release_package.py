@@ -15,6 +15,12 @@ def test_release_allowlist_keeps_active_code_and_excludes_runtime_and_legacy():
     assert "ops/create_dataforge_user.py" in relative
     assert "tests/current/test_multi_user_ownership.py" in relative
     assert "docs/PREMIUM_EXPERIENCE.md" in relative
+    assert "docs/ANONYMOUS_WORKSPACE_RETENTION.md" in relative
+    assert "docs/DATASET_PARSER_LIMITS.md" in relative
+    assert "docs/BACKUP_RESTORE.md" in relative
+    assert "ops/backup_integrity.ps1" in relative
+    assert "scripts/test_backup_integrity.ps1" in relative
+    assert "scripts/expire_guest_workspaces.py" in relative
     assert "tests/current/test_security_controls.py" in relative
     assert "scripts/build_release.py" in relative
     assert "scripts/update_release_manifest.py" in relative
@@ -55,6 +61,12 @@ def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths
         "DATAFORGE/.github/workflows/ci.yml",
         "DATAFORGE/docs/RENDER_DEPLOYMENT.md",
         "DATAFORGE/scripts/update_release_manifest.py",
+        "DATAFORGE/scripts/test_backup_integrity.ps1",
+        "DATAFORGE/scripts/expire_guest_workspaces.py",
+        "DATAFORGE/ops/backup_integrity.ps1",
+        "DATAFORGE/docs/DATASET_PARSER_LIMITS.md",
+        "DATAFORGE/docs/ANONYMOUS_WORKSPACE_RETENTION.md",
+        "DATAFORGE/docs/BACKUP_RESTORE.md",
     ]
     validate_archive_names(valid)
 
