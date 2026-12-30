@@ -500,3 +500,64 @@ def test_inactive_guest_with_running_job_is_cancelled_then_deferred(tmp_path):
         guest = connection.execute("SELECT id FROM users WHERE id=?", (guest_id,)).fetchone()
     assert job["cancel_requested"] == 1
     assert guest is not None
+
+
+def test_guest_last_seen_updates_at_a_throttled_interval(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from app.database import connect, ensure_public_guest
+
+    database = tmp_path / "guest-last-seen.sqlite3"
+    init_db(database)
+    guest_id = "guest_" + "8" * 32
+    ensure_public_guest(database, guest_id, remote_addr="203.0.113.30")
+    with connect(database) as connection:
+        original = connection.execute(
+            "SELECT last_seen_at FROM users WHERE id=?", (guest_id,)
+        ).fetchone()["last_seen_at"]
+        old = (datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat()
+        connection.execute(
+            "UPDATE users SET last_seen_at=? WHERE id=?", (old, guest_id)
+        )
+
+    ensure_public_guest(database, guest_id, remote_addr="203.0.113.30")
+    with connect(database) as connection:
+        refreshed = connection.execute(
+            "SELECT last_seen_at FROM users WHERE id=?", (guest_id,)
+        ).fetchone()["last_seen_at"]
+    assert refreshed > old
+    assert refreshed != original
+
+
+def test_pending_analysis_job_reserves_anonymous_report_quota(tmp_path):
+    database = tmp_path / "reserved-report-quota.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("owner", "reserved-owner@example.invalid", "now"),
+        )
+        connection.execute(
+            """INSERT INTO datasets
+               (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                row_count,column_count,created_at,profile_json)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            ("d1", "owner", "data.csv", "d1.csv", "csv", 1, "hash",
+             1, 1, "now", "{}"),
+        )
+
+    repo = Repository(database)
+    repo.create_job({
+        "id": "job1", "dataset_id": "d1", "status": "queued",
+        "progress": 0, "stage": "queued", "config": {},
+        "created_at": "now", "updated_at": "now",
+    }, max_active_jobs=3, max_analysis_runs=1)
+
+    with pytest.raises(WorkspaceQuotaExceeded, match="saved or queued analysis reports"):
+        repo.create_job({
+            "id": "job2", "dataset_id": "d1", "status": "queued",
+            "progress": 0, "stage": "queued", "config": {},
+            "created_at": "now", "updated_at": "now",
+        }, max_active_jobs=3, max_analysis_runs=1)
+    assert repo.get_job("job2") is None
