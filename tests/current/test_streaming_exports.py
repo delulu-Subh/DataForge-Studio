@@ -11,7 +11,7 @@ def test_streaming_frame_csv_matches_compatibility_export():
     })
     streamed = b"".join(iter_frame_csv(frame, flush_bytes=8))
     assert streamed == export_frame_csv(frame)
-    assert streamed.startswith(b"\\xef\\xbb\\xbf")
+    assert streamed.startswith(b"\xef\xbb\xbf")
     assert b"'=1+1" in streamed
     assert b"'@SUM(A1:A2)" in streamed
 
