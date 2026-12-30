@@ -185,14 +185,15 @@ remains part of the Windows accessibility acceptance work.
 
 ## Hosted deployment configuration — DFR-P3-003
 
-`render.yaml` defines a single-instance Render Blueprint using Gunicorn, the
-managed HTTPS ingress, Basic authentication, secure cookies, one trusted
-forwarded-proxy hop and a persistent disk mounted at `/var/data`. The app's
-`DATAFORGE_INSTANCE_DIR` setting redirects uploads, SQLite, profiles, reports,
-exports and logs to that disk. Horizontal scaling is intentionally disabled
-because SQLite and the local filesystem are not a multi-instance storage
-architecture. The Blueprint uses a paid `0.5c-512mb` plan; deployment remains
-operator-controlled with `autoDeploy: false`.
+`render.yaml` defines a single-instance Render Free demo Blueprint using
+Gunicorn, managed HTTPS ingress, public guest workspaces, secure cookies and
+one trusted forwarded-proxy hop. It deliberately uses the Free compute plan
+without a persistent disk or paid database. SQLite, uploads, profiles, reports,
+exports and logs remain on the ephemeral service filesystem. A page-level
+warning discloses that this data can be erased on idle spin-down, restart or
+redeploy. Resource ceilings are reduced for the 512 MB Free instance, and the
+persistent-storage maintenance timer is disabled. This is for evaluation and
+portfolio demonstration only, not durable production hosting.
 
 
 ## Production-readiness remediation status (branch: production-readiness-remediation)
@@ -257,12 +258,12 @@ https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782
 Browser audit artifact:
 https://github.com/delulu-Subh/DataForge-Studio/actions/runs/50612713782/artifacts/17360691697
 
-This is code/CI evidence. It does not certify the live Render deployment:
-the live service is still on the Free plan without a persistent disk or
-health-check path, and the Blueprint adoption plan was blocked by missing
-Render payment information. The persistent-storage guard must remain
-unapplied to the current Free service. A durable-volume migration and
-backup/restore acceptance are still required before deployment.
+This is code/CI evidence, not a live deployment acceptance. The
+currently running Render service remains on the Free plan and tracks main.
+The Free demo profile is now prepared in the remediation branch, but it has
+not been merged or deployed. The live service has not been reconfigured by
+this branch. Its filesystem remains ephemeral and its health-check path must
+be configured when the Free profile is applied.
 
 
 ## Verified local backup and restore operations — Phase 3C
