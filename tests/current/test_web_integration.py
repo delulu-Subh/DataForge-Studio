@@ -1060,3 +1060,66 @@ def test_json_and_jsonl_sorted_export_streams_with_bounded_spools(
     assert table[0] == ["region", "amount"]
     assert [row[1] for row in table[1:]] == ["20", "30"]
     response.close()
+
+@pytest.mark.parametrize("extension", ["parquet", "arrow"])
+def test_columnar_sorted_records_use_disk_backed_page_reader(
+    web_app, monkeypatch, extension
+):
+    import pandas as pd
+    from pathlib import Path
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sales_demo.csv"
+    source_frame = pd.read_csv(sample_path)
+    original_repo_factory = __import__("app.web", fromlist=["repo"]).repo
+
+    def columnar_repo_factory():
+        repository = original_repo_factory()
+
+        class ColumnarRepository:
+            def get_dataset(self, identifier):
+                item = repository.get_dataset(identifier)
+                if item is not None:
+                    item["extension"] = extension
+                return item
+
+        return ColumnarRepository()
+
+    def bounded_columnar_frames(path, selected_extension, **kwargs):
+        assert selected_extension == extension
+        assert kwargs["columns"] == list(source_frame.columns)
+        yield source_frame.iloc[:20].copy()
+        yield source_frame.iloc[20:].copy()
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Sorted columnar records must not load a full DataFrame.")
+
+    monkeypatch.setattr("app.web.repo", columnar_repo_factory)
+    monkeypatch.setattr("app.web.iter_columnar_frames", bounded_columnar_frames)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 30}
+    ])
+    query = urlencode({
+        "filters": filters,
+        "sort_by": "Amount",
+        "sort_dir": "asc",
+        "offset": 2,
+        "limit": 3,
+    })
+    response = client.get(f"/api/v1/datasets/{dataset_id}/records?{query}")
+    assert response.status_code == 200, response.get_json()
+    payload = response.get_json()
+    expected = (
+        source_frame.loc[source_frame["Amount"] > 30]
+        .sort_values("Amount", ascending=True, kind="mergesort")
+        .iloc[2:5]
+    )
+    assert payload["total_rows"] == int((source_frame["Amount"] > 30).sum())
+    assert [row["Amount"] for row in payload["rows"]] == expected["Amount"].tolist()
+    assert payload["offset"] == 2
+    assert payload["limit"] == 3
