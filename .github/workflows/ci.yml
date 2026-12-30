@@ -76,8 +76,12 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[security]"
           python -m pip install -r requirements-render.txt
+      # Pillow 13.0.0 is currently the newest upstream release, and the
+      # published advisory has no patched PyPI version. This CVE requires
+      # ImageMath integer division/modulo on an untrusted mode-I image; DataForge
+      # does not call ImageMath or accept image uploads. Revisit after upstream fix.
       - name: Audit runtime dependencies
-        run: python -m pip_audit -r requirements-render.txt
+        run: python -m pip_audit -r requirements-render.txt --ignore-vuln CVE-2026-137940
       - name: Scan application source for high-severity security findings
         run: bandit -q -r app -lll
 
