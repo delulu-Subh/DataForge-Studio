@@ -457,8 +457,9 @@ def _correlations(frame, numeric_cols):
                 inference_status = "pearson_available_spearman_suppressed"
                 p_value_method = "Pearson exact beta-null test under independent-normality assumptions"
                 suppression_reason = (
-                    "Spearman p-value is suppressed because SciPy documents its "
-                    "default approximation as accurate only for n > 500. "
+                    "Spearman p-value is suppressed because the pair has fewer than "
+                    "501 pairwise-complete observations; SciPy documents its default "
+                    "approximation as accurate only for n > 500. "
                     "The Pearson p-value is retained under its distributional assumptions."
                 )
                 adjustment_metadata["suppressed_pairs"] += 1
