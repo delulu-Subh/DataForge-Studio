@@ -86,6 +86,7 @@ SCRIPT_FILES = (
     "expire_guest_workspaces.py",
     "dataforge_maintenance_report.py",
     "check_sqlite_integrity.py",
+    "benchmark_upload_pipeline.py",
 )
 
 FORBIDDEN_ROOTS = {
