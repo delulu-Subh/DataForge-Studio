@@ -226,7 +226,7 @@ def test_dataset_count_and_storage_quotas_are_transactional(tmp_path):
     repo.create_dataset(record("d1", 40), max_datasets=2, max_storage_bytes=100)
     repo.create_dataset(record("d2", 50), max_datasets=2, max_storage_bytes=100)
 
-    with pytest.raises(WorkspaceQuotaExceeded, match="dataset-count"):
+    with pytest.raises(WorkspaceQuotaExceeded, match="limited to 2 datasets"):
         repo.create_dataset(record("d3", 1), max_datasets=2, max_storage_bytes=100)
 
     with pytest.raises(WorkspaceQuotaExceeded, match="storage limit"):
