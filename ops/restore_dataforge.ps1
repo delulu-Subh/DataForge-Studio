@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "backup_integrity.ps1")
+. (Join-Path $PSScriptRoot "restore_archive_validation.ps1")
 
 if (-not $ConfirmApplicationStopped) {
     throw "Stop DataForge, then rerun with -ConfirmApplicationStopped."
@@ -76,6 +77,18 @@ try {
 
     $archiveVerification = Assert-DataForgeBackupArchive -ArchivePath $archiveSnapshot
     Write-Output "Validated incoming archive entries: $($archiveVerification.EntryCount); expanded bytes: $($archiveVerification.ExpandedBytes)"
+
+    # Re-open the same private staged snapshot through the shared path validator.
+    $zip = [IO.Compression.ZipFile]::OpenRead($archiveSnapshot)
+    try {
+        $validatedEntries = @(Get-DataForgeValidatedArchiveEntries -Entries @($zip.Entries))
+        if (-not ($validatedEntries | Where-Object { $_.Path -ieq "backup-manifest.json" -and -not $_.IsDirectory })) {
+            throw "Archive is missing backup-manifest.json."
+        }
+    }
+    finally {
+        $zip.Dispose()
+    }
 
     $extractPath = Join-Path $stage "extracted"
     New-Item -ItemType Directory -Force -Path $extractPath | Out-Null
