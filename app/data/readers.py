@@ -1782,6 +1782,219 @@ def read_excel_page(
         )
     return frame, (matched_rows if transform is not None else last_nonempty_row)
 
+def iter_excel_frames(
+    path: str | Path,
+    extension: str,
+    *,
+    max_rows: int | None,
+    max_columns: int | None,
+    max_total_cells: int | None,
+    max_file_bytes: int | None,
+    max_archive_entries: int,
+    max_expanded_bytes: int,
+    max_compression_ratio: float,
+    columns: list[str],
+    dtype_map: dict[str, str] | None = None,
+    datetime_dtypes: dict[str, str] | None = None,
+    chunk_size: int = 2_000,
+):
+    """Yield bounded XLSX/XLSM DataFrames with upload-time schema metadata.
+
+    A first read-only pass finds the last non-empty row and validates dimensions;
+    a second read-only pass emits fixed-size batches. This avoids retaining the
+    worksheet or an unbounded trailing-blank buffer in memory.
+    """
+    ext = str(extension).lower()
+    if ext not in {"xlsx", "xlsm"}:
+        raise DatasetPageUnsupported(
+            "Bounded Excel chunks currently support XLSX and XLSM workbooks."
+        )
+    if not isinstance(columns, list) or any(not isinstance(name, str) for name in columns):
+        raise DatasetReadError("Excel profile columns must be a list of names.")
+    batch_limit = _check_limit(chunk_size, "chunk-size")
+    row_limit = _check_limit(max_rows, "row")
+    column_limit = _check_limit(max_columns, "column")
+    cell_limit = _check_limit(max_total_cells, "total-cell")
+    file_limit = _check_limit(max_file_bytes, "file-size")
+    source = Path(path)
+    try:
+        before = source.stat()
+    except OSError as exc:
+        raise DatasetReadError(f"Unable to inspect Excel workbook: {exc}") from exc
+    if file_limit is not None and before.st_size > file_limit:
+        raise DatasetReadError(
+            f"File exceeds the configured upload limit of {file_limit:,} bytes."
+        )
+    signature = (
+        int(before.st_dev), int(before.st_ino), int(before.st_size),
+        int(before.st_mtime_ns), int(before.st_ctime_ns),
+    )
+    _preflight_excel(
+        source,
+        ext,
+        max_rows=row_limit,
+        max_columns=column_limit,
+        max_total_cells=cell_limit,
+        max_archive_entries=max_archive_entries,
+        max_expanded_bytes=max_expanded_bytes,
+        max_compression_ratio=max_compression_ratio,
+    )
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        raise DatasetReadError(
+            "The optional openpyxl package is required for bounded Excel chunks."
+        ) from exc
+
+    na_tokens = {
+        "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN",
+        "-NaN", "-nan", "1.#IND", "1.#QNAN", "N/A", "NA",
+        "NULL", "NaN", "None", "n/a", "nan", "null",
+    }
+
+    def is_missing(value: Any) -> bool:
+        return value is None or (
+            isinstance(value, str) and value in na_tokens
+        )
+
+    def clean_cell(value: Any) -> Any:
+        return None if is_missing(value) else value
+
+    workbook = None
+    header_values = None
+    last_nonempty_row = 0
+    last_nonempty_column = 0
+    physical_data_rows = 0
+    try:
+        workbook = load_workbook(
+            source, read_only=True, data_only=True, keep_links=False
+        )
+        if not workbook.worksheets:
+            raise DatasetReadError("The workbook contains no worksheets.")
+        worksheet = workbook.worksheets[0]
+        rows = worksheet.iter_rows(values_only=True)
+        header_values = next(rows, None)
+        if header_values is None:
+            raise DatasetReadError("The workbook's first worksheet is empty.")
+        for raw_row in rows:
+            physical_data_rows += 1
+            nonempty = [
+                index for index, value in enumerate(raw_row)
+                if not is_missing(value)
+            ]
+            if nonempty:
+                last_nonempty_row = physical_data_rows
+                last_nonempty_column = max(
+                    last_nonempty_column, max(nonempty) + 1
+                )
+            if row_limit is not None and physical_data_rows > row_limit:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {row_limit:,} rows."
+                )
+            if (
+                cell_limit is not None
+                and physical_data_rows * max(1, int(worksheet.max_column or 0))
+                > cell_limit
+            ):
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {cell_limit:,} cells."
+                )
+    except (DatasetReadError, DatasetPageUnsupported):
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Unable to inspect bounded Excel rows: {exc}") from exc
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+    header_width = max(
+        (index + 1 for index, value in enumerate(header_values) if not is_missing(value)),
+        default=0,
+    )
+    used_columns = max(last_nonempty_column, header_width)
+    if used_columns < 1:
+        raise DatasetReadError("The workbook's first worksheet is empty.")
+    if column_limit is not None and used_columns > column_limit:
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {column_limit:,} columns."
+        )
+    actual_columns = _normalized_column_names(header_values[:used_columns])
+    if actual_columns != columns:
+        raise DatasetPageUnsupported(
+            "The Excel worksheet header differs from the upload-time dataset profile."
+        )
+    if last_nonempty_row < 1:
+        raise DatasetReadError("The workbook does not contain any data records.")
+
+    workbook = None
+    batch: list[list[Any]] = []
+
+    def restore_types(frame: pd.DataFrame) -> pd.DataFrame:
+        for column, dtype in (dtype_map or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                frame[column] = frame[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for Excel column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(frame[column], errors="coerce", utc=True)
+                    frame[column] = values.dt.tz_convert(timezone)
+                else:
+                    frame[column] = pd.to_datetime(frame[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for Excel column '{column}'."
+                ) from exc
+        return frame
+
+    try:
+        workbook = load_workbook(
+            source, read_only=True, data_only=True, keep_links=False
+        )
+        worksheet = workbook.worksheets[0]
+        rows = worksheet.iter_rows(values_only=True)
+        next(rows, None)
+        for ordinal, raw_row in enumerate(rows, start=1):
+            if ordinal > last_nonempty_row:
+                break
+            values = [clean_cell(value) for value in tuple(raw_row)[:used_columns]]
+            values.extend([None] * (used_columns - len(values)))
+            batch.append(values)
+            if len(batch) >= batch_limit:
+                frame = pd.DataFrame(batch, columns=actual_columns)
+                yield restore_types(frame)
+                batch.clear()
+        if batch:
+            frame = pd.DataFrame(batch, columns=actual_columns)
+            yield restore_types(frame)
+            batch.clear()
+    except (DatasetReadError, DatasetPageUnsupported):
+        raise
+    except Exception as exc:
+        raise DatasetReadError(f"Unable to stream bounded Excel rows: {exc}") from exc
+    finally:
+        if workbook is not None:
+            workbook.close()
+
+    after = source.stat()
+    current_signature = (
+        int(after.st_dev), int(after.st_ino), int(after.st_size),
+        int(after.st_mtime_ns), int(after.st_ctime_ns),
+    )
+    if current_signature != signature:
+        raise DatasetReadError(
+            "Dataset contents changed while Excel chunks were being prepared."
+        )
+
+
 def read_json_page(
     path: str | Path,
     *,
