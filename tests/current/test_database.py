@@ -306,3 +306,87 @@ def test_dataset_deletion_requests_cancellation_for_all_active_jobs(tmp_path):
     assert result["running_cancelling"] == ["running"]
     assert repo.get_job("queued")["status"] == "cancelled"
     assert repo.get_job("running")["cancel_requested"] == 1
+
+
+def test_dataset_delete_atomically_journals_upload_report_and_run_files(tmp_path):
+    database = tmp_path / "deletion-journal.sqlite3"
+    init_db(database)
+    repo = Repository(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        connection.execute(
+            "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+            ("owner", "owner@example.invalid", "now"),
+        )
+    repo = Repository(database, owner_id="owner")
+    repo.create_dataset({
+        "id": "d1", "filename": "data.csv", "stored_name": "d1.csv",
+        "extension": "csv", "file_size": 10, "sha256": "hash",
+        "row_count": 1, "column_count": 1, "created_at": "now",
+        "profile": {},
+    })
+    repo.save_run({
+        "id": "a" * 32, "dataset_id": "d1", "analysis_mode": "automatic",
+        "config": {}, "result": {}, "created_at": "now",
+    })
+    repo.save_report({
+        "id": "a" * 32, "run_id": "a" * 32, "dataset_id": "d1",
+        "title": "Report", "created_at": "now",
+    })
+
+    result = repo.delete_dataset_and_enqueue_cleanup("d1")
+    assert result == {"deleted_analysis_runs": 1, "cleanup_items": 3}
+    assert repo.get_dataset("d1") is None
+    with connect(database) as connection:
+        queued = connection.execute(
+            "SELECT path_key,relative_path FROM pending_file_cleanup ORDER BY path_key"
+        ).fetchall()
+    assert {(row["path_key"], row["relative_path"]) for row in queued} == {
+        ("uploads", "d1.csv"),
+        ("reports", "a" * 32),
+        ("runs", "a" * 32 + ".json"),
+    }
+
+
+def test_pending_file_cleanup_removes_only_files_under_configured_roots(tmp_path):
+    from app.maintenance import process_pending_file_cleanup
+    from app.database import connect
+
+    database = tmp_path / "cleanup.sqlite3"
+    init_db(database)
+    roots = {
+        "uploads": tmp_path / "uploads",
+        "reports": tmp_path / "reports",
+        "runs": tmp_path / "runs",
+    }
+    for root in roots.values():
+        root.mkdir(parents=True)
+    (roots["uploads"] / "d1.csv").write_text("x\\n1\\n", encoding="utf-8")
+    report_dir = roots["reports"] / ("b" * 32)
+    report_dir.mkdir()
+    (report_dir / "report.pdf").write_bytes(b"pdf")
+    (roots["runs"] / ("b" * 32 + ".json")).write_text("{}", encoding="utf-8")
+
+    with connect(database) as connection:
+        for path_key, relative_path in (
+            ("uploads", "d1.csv"),
+            ("reports", "b" * 32),
+            ("runs", "b" * 32 + ".json"),
+        ):
+            connection.execute(
+                """INSERT INTO pending_file_cleanup
+                   (id,path_key,relative_path,created_at)
+                   VALUES(?,?,?,?)""",
+                (path_key, path_key + relative_path, relative_path, "now"),
+            )
+
+    result = process_pending_file_cleanup(database, roots)
+    assert result == {"processed": 3, "removed": 3, "failed": 0}
+    assert not (roots["uploads"] / "d1.csv").exists()
+    assert not report_dir.exists()
+    assert not (roots["runs"] / ("b" * 32 + ".json")).exists()
+    with connect(database) as connection:
+        assert connection.execute(
+            "SELECT COUNT(*) FROM pending_file_cleanup"
+        ).fetchone()[0] == 0
