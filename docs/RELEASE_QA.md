@@ -209,13 +209,12 @@ The branch also adds ownership, migration, authentication, cancellation and
 retry regressions. These changes are not accepted or deployable until the
 branch's own full pytest, compile, release-audit and browser CI checks pass.
 
-The live Render service was independently observed on the Free plan with no
-persistent disk, no health-check path, and no `DATAFORGE_INSTANCE_DIR`.
-The committed Blueprint expects paid `0.5c-512mb` and a 1 GB volume at
-`/var/data`. Do not switch the live service to
-`DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1` until that disk is attached and any
-current files are migrated. Paid infrastructure changes require operator
-billing authorization.
+The live Render service remains on the Free plan and still tracks
+main; this remediation branch has not changed its runtime configuration.
+The Free Blueprint now selects the Free plan, adds the /ready health check,
+omits the persistent-storage guard and disk, and enables the volatile-storage
+warning. It has not been applied to the live service. Do not enable
+DATAFORGE_REQUIRE_PERSISTENT_STORAGE on the Free service.
 
 The account-mode transition also requires an admin to be provisioned against
 the persistent database before changing `DATAFORGE_ACCESS_MODE` from
