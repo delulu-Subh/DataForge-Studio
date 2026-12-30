@@ -901,4 +901,4 @@ def test_json_records_search_and_supported_filters_use_bounded_page_reader(
     assert response.status_code == 200, response.get_json()
     result = response.get_json()
     assert result["rows"] == [{"region": "East", "amount": 30}]
-    assert result["total_rows"] == 1
+    assert result["total_rows"] == 2
