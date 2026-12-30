@@ -325,6 +325,45 @@ def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None
     raise DatasetReadError(f"Could not parse delimited file: {last_error}")
 
 
+def _json_record_dimensions(record: Any) -> tuple[set[str], int]:
+    """Return flattened object columns and a conservative materialized-cell count."""
+    columns: set[str] = set()
+    cells = 0
+    stack: list[tuple[Any, str, int]] = [(record, "", 0)]
+    while stack:
+        value, prefix, depth = stack.pop()
+        if depth > 64:
+            raise DatasetReadError("JSON nesting exceeds the maximum supported depth of 64.")
+        if isinstance(value, dict):
+            if not value:
+                columns.add(prefix or "value")
+                cells += 1
+            for key, child in value.items():
+                name = str(key)
+                column = f"{prefix}.{name}" if prefix else name
+                if isinstance(child, dict):
+                    stack.append((child, column, depth + 1))
+                else:
+                    columns.add(column)
+                    cells += 1
+        elif isinstance(value, list):
+            if not prefix:
+                for index, child in enumerate(value):
+                    column = str(index)
+                    if isinstance(child, dict):
+                        stack.append((child, column, depth + 1))
+                    else:
+                        columns.add(column)
+                        cells += 1
+            else:
+                columns.add(prefix)
+                cells += 1
+        else:
+            columns.add(prefix or "value")
+            cells += 1
+    return columns, cells
+
+
 class _JSONStreamReader:
     """Incrementally decode a top-level JSON array without loading the file.
 
@@ -333,10 +372,10 @@ class _JSONStreamReader:
     rather than falling back to an unbounded ``json.load``.
     """
 
-    def __init__(self, path: Path, chunk_size: int = 65_536) -> None:
+    def __init__(\n        self, path: Path, chunk_size: int = 65_536, max_record_chars: int = 8_388_608\n    ) -> None:
         self._handle = path.open("r", encoding="utf-8-sig")
         self._decoder = json.JSONDecoder()
-        self._chunk_size = chunk_size
+        self._chunk_size = chunk_size\n        self._max_record_chars = int(max_record_chars)
         self._buffer = ""
         self._position = 0
         self._eof = False
@@ -380,27 +419,55 @@ class _JSONStreamReader:
         self._position += 1
 
     def decode_value(self) -> Any:
+        self.skip_whitespace()
+        if not self._ensure():
+            raise DatasetReadError("Unexpected end of JSON document.")
+        start = self._position
         while True:
-            self.skip_whitespace()
-            if not self._ensure():
-                raise DatasetReadError("Unexpected end of JSON document.")
             try:
-                value, end = self._decoder.raw_decode(self._buffer, self._position)
+                value, end = self._decoder.raw_decode(self._buffer, start)
+                if end - start > self._max_record_chars:
+                    raise DatasetReadError(
+                        f"JSON value exceeds the configured {self._max_record_chars:,}-character record limit."
+                    )
                 self._position = end
                 return value
             except json.JSONDecodeError as exc:
+                if len(self._buffer) - start > self._max_record_chars:
+                    raise DatasetReadError(
+                        f"JSON value exceeds the configured {self._max_record_chars:,}-character record limit."
+                    ) from exc
                 if self._eof:
                     raise DatasetReadError(f"Invalid JSON document: {exc.msg}.") from exc
                 self._fill()
 
-    def read_array(self, max_rows: int) -> list[Any]:
+    def read_array(
+        self,
+        max_rows: int,
+        max_columns: int | None,
+        max_total_cells: int | None,
+    ) -> list[Any]:
         self.consume("[")
         records: list[Any] = []
+        seen_columns: set[str] = set()
+        total_cells = 0
         if self.peek() == "]":
             self.consume("]")
             return records
         while True:
-            records.append(self.decode_value())
+            record = self.decode_value()
+            record_columns, record_cells = _json_record_dimensions(record)
+            seen_columns.update(record_columns)
+            total_cells += record_cells
+            if max_columns is not None and len(seen_columns) > max_columns:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_columns:,} columns."
+                )
+            if max_total_cells is not None and total_cells > max_total_cells:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                )
+            records.append(record)
             if len(records) > max_rows:
                 raise DatasetReadError(
                     f"Dataset exceeds the configured limit of {max_rows:,} rows."
@@ -414,10 +481,10 @@ class _JSONStreamReader:
                 return records
             raise DatasetReadError("Invalid JSON array: expected ',' or ']' after a record.")
 
-    def read_records(self, max_rows: int) -> list[Any]:
+    def read_records(\n        self, max_rows: int, max_columns: int | None, max_total_cells: int | None\n    ) -> list[Any]:
         first = self.peek()
         if first == "[":
-            records = self.read_array(max_rows)
+            records = self.read_array(max_rows, max_columns, max_total_cells)
             if self.peek():
                 raise DatasetReadError("Unexpected content after the JSON document.")
             return records
@@ -457,15 +524,34 @@ class _JSONStreamReader:
         return records
 
 
-def _read_json_bounded(path: Path, max_rows: int) -> pd.DataFrame:
-    reader = _JSONStreamReader(path)
+def _read_json_bounded(
+    path: Path,
+    max_rows: int,
+    max_columns: int | None = None,
+    max_total_cells: int | None = None,
+    max_record_bytes: int = 8_388_608,
+) -> pd.DataFrame:
+    reader = _JSONStreamReader(
+        path,
+        chunk_size=min(65_536, max_record_bytes + 1),
+        max_record_chars=max_record_bytes,
+    )
     try:
-        records = reader.read_records(max_rows)
+        records = reader.read_records(max_rows, max_columns, max_total_cells)
     finally:
         reader.close()
     if not records:
         raise DatasetReadError("The file does not contain any data records.")
-    return pd.json_normalize(records)
+    frame = pd.json_normalize(records)
+    if max_columns is not None and len(frame.columns) > max_columns:
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {max_columns:,} columns."
+        )
+    if max_total_cells is not None and len(frame) * len(frame.columns) > max_total_cells:
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+        )
+    return frame
 
 
 def _bounded_arrow_table_to_frame(
