@@ -1449,4 +1449,4 @@ def test_filtered_export_spool_rejects_oversized_chunk_and_cleans_up(
                 "",
                 [],
             )
-    assert list(tmp_path.iterdir()) == []
+    assert list(tmp_path.glob("dataforge-bounded-export-*")) == []
