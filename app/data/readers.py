@@ -1822,6 +1822,8 @@ def read_json_page(
         except DatasetPageUnsupported:
             raise
         except (ValueError, TypeError) as exc:
+            if exc.__class__.__name__ == "AnalysisError":
+                raise
             raise DatasetReadError(f"Could not normalize a bounded JSON filter batch: {exc}") from exc
 
     try:
@@ -2118,6 +2120,8 @@ def read_jsonl_page(
     except DatasetPageUnsupported:
         raise
     except (ValueError, TypeError, UnicodeDecodeError, pd.errors.ParserError) as exc:
+        if exc.__class__.__name__ == "AnalysisError":
+            raise
         raise DatasetReadError(f"Could not read a bounded JSON Lines page: {exc}") from exc
     finally:
         if reader is not None and hasattr(reader, "close"):
