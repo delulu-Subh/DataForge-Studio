@@ -1007,3 +1007,56 @@ def test_json_and_jsonl_sorted_records_use_disk_backed_pages(
     assert result["total_rows"] == 2
     assert result["offset"] == 1
     assert result["limit"] == 1
+
+@pytest.mark.parametrize(
+    "extension,filename",
+    [("json", "sorted-export-regions.json"), ("jsonl", "sorted-export-regions.jsonl")],
+)
+def test_json_and_jsonl_sorted_export_streams_with_bounded_spools(
+    web_app, monkeypatch, extension, filename
+):
+    import csv
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    rows = [
+        {"region": "East", "amount": 5},
+        {"region": "North", "amount": 20},
+        {"region": "East", "amount": 30},
+        {"region": "East", "amount": 20},
+    ]
+    if extension == "json":
+        payload = json.dumps(rows).encode("utf-8")
+    else:
+        payload = "".join(json.dumps(row) + "\n" for row in rows).encode("utf-8")
+    uploaded = client.post(
+        "/api/v1/datasets/upload",
+        data={"file": (io.BytesIO(payload), filename)},
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert uploaded.status_code == 201, uploaded.get_json()
+    dataset = uploaded.get_json()["dataset"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Sorted JSON/JSONL exports must use disk-backed bounded readers.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    filters = json.dumps([
+        {"column": "amount", "operator": "gt", "value": 10}
+    ])
+    query = urlencode({
+        "q": "East",
+        "filters": filters,
+        "sort_by": "amount",
+        "sort_dir": "asc",
+    })
+    response = client.get(
+        f"/api/v1/datasets/{dataset['id']}/export?{query}"
+    )
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.mimetype == "text/csv"
+    table = list(csv.reader(io.StringIO(response.get_data(as_text=True).lstrip("\ufeff"))))
+    assert table[0] == ["region", "amount"]
+    assert [row[1] for row in table[1:]] == ["20", "30"]
+    response.close()
