@@ -443,6 +443,8 @@ class _JSONStreamReader:
                 if self._eof:
                     raise DatasetReadError(f"Invalid JSON document: {exc.msg}.") from exc
                 self._fill()
+                # _fill compacts consumed content and resets the buffer position.
+                start = 0
 
     def read_array(
         self,
