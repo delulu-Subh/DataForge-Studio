@@ -64,6 +64,21 @@ def _dataset_csv_dtype_map(dataset):
     }
     return dtype_map or None
 
+def _filter_explorer_chunk(frame, query, filters):
+    """Apply the existing Data Explorer query semantics to one bounded chunk."""
+    if query:
+        mask = frame.astype("string").apply(
+            lambda column: column.str.contains(
+                query, case=False, na=False, regex=False
+            )
+        ).any(axis=1)
+        frame = frame.loc[mask]
+    if filters:
+        from .analysis.engine import _apply_filters
+        frame = _apply_filters(frame, filters)
+    return frame
+
+
 
 def _nonce_standalone_report_blocks(document):
     """Bind self-contained report CSS/JS blocks to this response's CSP nonce."""
@@ -617,7 +632,7 @@ def dataset_records(dataset_id):
         if not isinstance(requested_filters, list) or len(requested_filters) > 20:
             return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
         sort_by = request.args.get("sort_by")
-        if not query and not requested_filters and not sort_by:
+        if not sort_by:
             try:
                 offset = max(0, int(request.args.get("offset", 0)))
             except (TypeError, ValueError):
@@ -626,12 +641,32 @@ def dataset_records(dataset_id):
                 limit = min(200, max(1, int(request.args.get("limit", 50))))
             except (TypeError, ValueError):
                 limit = 50
+
+            schema_columns = [
+                str(column.get("name"))
+                for column in dataset.get("profile", {}).get("columns", [])
+                if column.get("name") is not None
+            ]
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    requested_columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+                if (
+                    not isinstance(requested_columns, list)
+                    or not requested_columns
+                    or any(column not in schema_columns for column in requested_columns)
+                ):
+                    return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+                visible_columns = requested_columns
+            else:
+                visible_columns = schema_columns
+
             try:
-                frame, _ = read_csv_page(
+                chunks = iter_csv_chunks(
                     Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
                     dataset["extension"],
-                    offset=offset,
-                    limit=limit,
                     max_rows=current_app.config["MAX_ROWS"],
                     max_columns=current_app.config.get("MAX_COLUMNS", 500),
                     max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
@@ -640,33 +675,44 @@ def dataset_records(dataset_id):
                     max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
                     dtype_map=_dataset_csv_dtype_map(dataset),
                 )
-                raw_columns = request.args.get("columns")
-                if raw_columns:
-                    try:
-                        requested_columns = json.loads(raw_columns)
-                    except json.JSONDecodeError:
-                        return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
-                    if (
-                        not isinstance(requested_columns, list)
-                        or not requested_columns
-                        or any(column not in frame.columns for column in requested_columns)
-                    ):
-                        return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
-                    frame = frame[requested_columns]
+                page_parts = []
+                filtered_rows = 0
+                page_end = offset + limit
+                for chunk in chunks:
+                    filtered = _filter_explorer_chunk(
+                        chunk, query, requested_filters
+                    )
+                    chunk_start = filtered_rows
+                    filtered_rows += len(filtered)
+                    if filtered_rows <= offset or chunk_start >= page_end:
+                        continue
+                    start_in_chunk = max(0, offset - chunk_start)
+                    end_in_chunk = min(len(filtered), page_end - chunk_start)
+                    if end_in_chunk > start_in_chunk:
+                        page_parts.append(
+                            filtered.iloc[start_in_chunk:end_in_chunk][visible_columns]
+                        )
+                if page_parts:
+                    page_frame = pd.concat(page_parts, ignore_index=True)
+                else:
+                    page_frame = pd.DataFrame(columns=visible_columns)
                 records = [
                     {str(key): _safe_cell(value) for key, value in row.items()}
-                    for row in frame.to_dict(orient="records")
+                    for row in page_frame.to_dict(orient="records")
                 ]
                 return jsonify({
-                    "columns": list(frame.columns),
+                    "columns": list(page_frame.columns),
                     "rows": records,
-                    "total_rows": int(dataset["row_count"]),
+                    "total_rows": filtered_rows,
                     "offset": offset,
                     "limit": limit,
                 })
-            except DatasetReadError as exc:
-                return jsonify({"error":"read_failed","message":str(exc)}),422
             except Exception as exc:
+                from .analysis.engine import AnalysisError
+                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
+                if isinstance(exc, DatasetReadError):
+                    return jsonify({"error":"read_failed","message":str(exc)}),422
                 current_app.logger.exception("Chunked Data Explorer page failed")
                 return jsonify({"error":"explorer_failed","message":str(exc)}),422
 
