@@ -4,7 +4,7 @@ import warnings
 
 import pytest
 
-from app.database import init_db, mark_interrupted_jobs
+from app.database import (\n    PublicGuestRateLimitError,\n    ensure_public_guest,\n    init_db,\n    mark_interrupted_jobs,\n)
 from app.repositories import Repository
 
 
@@ -155,3 +155,27 @@ def test_dataset_listing_pages_are_bounded_and_counted_consistently(tmp_path):
         repo.list_datasets_page(page=1, per_page=101)
     with pytest.raises(ValueError, match="positive integer"):
         repo.list_datasets_page(page=0, per_page=25)
+
+
+def test_public_guest_creation_is_rate_limited_per_ip(tmp_path):
+    database = tmp_path / "guest-limit.sqlite3"
+    init_db(database)
+
+    first = "guest_" + "a" * 32
+    second = "guest_" + "b" * 32
+    assert ensure_public_guest(database, first, remote_addr="203.0.113.10", max_per_hour=1) == first
+    # Reusing an existing signed-session identity does not consume another slot.
+    assert ensure_public_guest(database, first, remote_addr="203.0.113.10", max_per_hour=1) == first
+
+    with pytest.raises(PublicGuestRateLimitError):
+        ensure_public_guest(database, second, remote_addr="203.0.113.10", max_per_hour=1)
+
+
+def test_public_guest_creation_limit_is_separate_per_ip(tmp_path):
+    database = tmp_path / "guest-ip-limit.sqlite3"
+    init_db(database)
+
+    first = "guest_" + "c" * 32
+    second = "guest_" + "d" * 32
+    ensure_public_guest(database, first, remote_addr="203.0.113.11", max_per_hour=1)
+    assert ensure_public_guest(database, second, remote_addr="203.0.113.12", max_per_hour=1) == second
