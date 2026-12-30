@@ -179,7 +179,6 @@ def _login_locked(bucket_hash, ip_hash=None):
 def _record_login_failure(bucket_hash, ip_hash=None):
     now = datetime.now(timezone.utc)
     now_text = now.isoformat()
-    cutoff = now - timedelta(minutes=15)
     with connect(current_app.config["DATABASE_PATH"]) as connection:
         connection.execute("BEGIN IMMEDIATE")
 
