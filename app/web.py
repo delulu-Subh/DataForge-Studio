@@ -773,6 +773,65 @@ def dataset_records(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
 
+    if dataset["extension"].lower() in {"jsonl", "ndjson"}:
+        query = request.args.get("q", "").strip()[:250]
+        try:
+            requested_filters = json.loads(request.args.get("filters", "[]"))
+        except json.JSONDecodeError:
+            return jsonify({"error":"invalid_filters","message":"filters must be a JSON array."}),400
+        if not isinstance(requested_filters, list) or len(requested_filters) > 20:
+            return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
+        sort_by = request.args.get("sort_by")
+        if not query and not requested_filters and not sort_by:
+            try:
+                offset = max(0, int(request.args.get("offset", 0)))
+            except (TypeError, ValueError):
+                offset = 0
+            try:
+                limit = min(200, max(1, int(request.args.get("limit", 50))))
+            except (TypeError, ValueError):
+                limit = 50
+            schema_columns = [
+                str(column.get("name"))
+                for column in dataset.get("profile", {}).get("columns", [])
+                if column.get("name") is not None
+            ]
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    visible_columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+                if (
+                    not isinstance(visible_columns, list)
+                    or not visible_columns
+                    or any(column not in schema_columns for column in visible_columns)
+                ):
+                    return jsonify({"error":"invalid_columns","message":"The selected columns do not match the dataset schema."}),400
+            else:
+                visible_columns = schema_columns
+            try:
+                page_frame, total_rows = _read_dataset_jsonl_page(
+                    dataset, offset=offset, limit=limit
+                )
+            except DatasetPageUnsupported:
+                pass
+            except DatasetReadError as exc:
+                return jsonify({"error":"read_failed","message":str(exc)}),422
+            else:
+                page_frame = page_frame.reindex(columns=visible_columns)
+                records = [
+                    {str(key): _safe_cell(value) for key, value in row.items()}
+                    for row in page_frame.to_dict(orient="records")
+                ]
+                return jsonify({
+                    "columns": list(page_frame.columns),
+                    "rows": records,
+                    "total_rows": total_rows,
+                    "offset": offset,
+                    "limit": limit,
+                })
+
     if dataset["extension"].lower() in {"arrow", "feather"}:
         query = request.args.get("q", "").strip()[:250]
         try:
