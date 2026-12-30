@@ -23,7 +23,7 @@ The request-size setting includes multipart request overhead, so the actual file
 - **CSV/TSV/TXT:** scans the header and records using a bounded CSV reader before calling Pandas. It enforces field-size, logical-record-size, row, column and aggregate-cell limits. Quoted multiline records are counted as one logical record.
 - **JSON Lines/NDJSON:** validates each line before Pandas reads the file. Each record is subject to the record-byte limit; aggregate dimensions and row counts are checked while scanning.
 - **JSON:** row-limited record arrays and objects containing a `data` array are incrementally decoded. Individual JSON values, nesting depth, columns and aggregate cells are bounded. When a row limit is active, unsupported document shapes fail closed instead of falling back to an unbounded JSON load.
-- **XLSX/XLSM:** checks ZIP member count, encrypted members, path names, per-member compression ratios and aggregate expanded size without extracting the archive. It then inspects the first worksheet's dimensions with openpyxl in read-only mode before Pandas reads it.
+- **XLSX/XLSM:** checks ZIP member count, encrypted members and paths, then streams every ZIP member through decompression while counting actual emitted bytes and actual per-member compression ratios. It rejects central-directory size mismatches and over-limit streams without extracting the archive. It then inspects the first worksheet's dimensions with openpyxl in read-only mode before Pandas reads it.
 - **XLS:** checks the first worksheet dimensions through xlrd before Pandas reads cell values.
 - **Parquet:** checks file metadata for row count, columns, cell count and uncompressed row-group size before reading batches.
 - **Arrow IPC/Feather V2:** uses bounded Arrow dataset scanning or record-batch iteration and checks schema width and aggregate cells. Feather V1 is rejected when a bounded IPC read is not available; convert it to Feather V2 or Parquet.
@@ -46,6 +46,6 @@ The upload route, Data Explorer readers, and background worker must retain ident
 
 ## Operational caveats
 
-Preflight protects against oversized dimensions and many decompression/resource-exhaustion cases; it is not a substitute for sandboxing parsers, OS-level memory/CPU limits, concurrency limits, or adversarial fuzzing. CSV and JSONL are scanned once for validation and again for DataFrame parsing. XLSX is inspected with a read-only workbook pass before the Pandas read. This intentionally trades additional sequential I/O for earlier rejection.
+Preflight protects against oversized dimensions and many decompression/resource-exhaustion cases; it is not a substitute for sandboxing parsers, OS-level memory/CPU limits, concurrency limits, or adversarial fuzzing. CSV and JSONL are scanned once for validation and again for DataFrame parsing. XLSX is decompressed once in a bounded preflight pass and inspected with a read-only workbook pass before the Pandas read. This intentionally trades additional sequential I/O for earlier rejection.
 
 Data Explorer still loads a bounded DataFrame for each preview/records/export request. These changes do not yet provide indexed or streaming pagination for the stored dataset. Large-file performance and concurrency tests remain required before production certification.
