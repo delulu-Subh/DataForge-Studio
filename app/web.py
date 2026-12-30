@@ -837,7 +837,7 @@ def export_dataset_view(dataset_id):
             return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
         sort_by = request.args.get("sort_by")
         if not sort_by and _can_stream_explorer_filters(dataset, requested_filters):
-            schema_columns = 
+            schema_columns = [
                 str(column.get("name"))
                 for column in dataset["profile"].get("columns", [])
                 if column.get("name") is not None
