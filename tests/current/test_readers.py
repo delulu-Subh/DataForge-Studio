@@ -384,3 +384,83 @@ def test_json_record_spanning_multiple_chunks_is_decoded_correctly(tmp_path):
     )
     assert frame.loc[0, "name"] == "large"
     assert len(frame.loc[0, "payload"]) == 70_000
+
+
+def test_csv_page_reader_returns_requested_slice_using_chunks(tmp_path, monkeypatch):
+    from app.data.readers import read_csv_page
+
+    path = tmp_path / "paged.csv"
+    path.write_text(
+        "id,value\n" + "".join(f"{index},v{index}\n" for index in range(100)),
+        encoding="utf-8",
+    )
+    calls = []
+    original = pd.read_csv
+
+    def tracked_read_csv(*args, **kwargs):
+        calls.append(dict(kwargs))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pd, "read_csv", tracked_read_csv)
+    frame, total_rows = read_csv_page(
+        path,
+        "csv",
+        offset=37,
+        limit=8,
+        max_rows=100,
+        max_columns=2,
+        max_total_cells=200,
+        max_file_bytes=10_000,
+        max_field_chars=100,
+        max_record_bytes=1_000,
+    )
+    assert total_rows == 100
+    assert frame["id"].tolist() == list(range(37, 45))
+    assert frame["value"].tolist() == [f"v{index}" for index in range(37, 45)]
+    assert len(calls) == 1
+    assert calls[0]["chunksize"] == 8
+    assert "nrows" not in calls[0]
+
+
+def test_csv_page_reader_preserves_duplicate_header_normalization(tmp_path):
+    from app.data.readers import read_csv_page
+
+    path = tmp_path / "duplicate-header.csv"
+    path.write_text("name,value,value\nA,1,10\nB,2,20\n", encoding="utf-8")
+    frame, total_rows = read_csv_page(
+        path,
+        "csv",
+        offset=0,
+        limit=1,
+        max_rows=10,
+        max_columns=3,
+        max_total_cells=30,
+        max_file_bytes=1_000,
+        max_field_chars=100,
+        max_record_bytes=1_000,
+    )
+    assert total_rows == 2
+    assert list(frame.columns) == ["name", "value", "value_2"]
+    assert frame.iloc[0].to_dict() == {"name": "A", "value": 1, "value_2": 10}
+
+
+def test_csv_page_reader_returns_empty_page_with_schema_past_end(tmp_path):
+    from app.data.readers import read_csv_page
+
+    path = tmp_path / "past-end.csv"
+    path.write_text("a,b\n1,2\n", encoding="utf-8")
+    frame, total_rows = read_csv_page(
+        path,
+        "csv",
+        offset=10,
+        limit=5,
+        max_rows=10,
+        max_columns=2,
+        max_total_cells=20,
+        max_file_bytes=1_000,
+        max_field_chars=100,
+        max_record_bytes=1_000,
+    )
+    assert total_rows == 1
+    assert frame.empty
+    assert list(frame.columns) == ["a", "b"]
