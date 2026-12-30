@@ -71,6 +71,10 @@ def _validate_runtime_configuration(app: Flask) -> None:
     app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
     app.config.setdefault("MAX_TOTAL_ANALYSIS_RUNS", 10_000)
     app.config.setdefault("GUEST_RETENTION_DAYS", 30)
+    app.config.setdefault("MAINTENANCE_WORKER_ENABLED", False)
+    app.config.setdefault("MAINTENANCE_INITIAL_DELAY_SECONDS", 300)
+    app.config.setdefault("MAINTENANCE_INTERVAL_SECONDS", 86_400)
+    app.config.setdefault("MAINTENANCE_BATCH_LIMIT", 100)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
 
@@ -181,6 +185,9 @@ def _validate_runtime_configuration(app: Flask) -> None:
         "MAX_ANALYSIS_RUNS_PER_GUEST",
         "MAX_TOTAL_ANALYSIS_RUNS",
         "GUEST_RETENTION_DAYS",
+        "MAINTENANCE_INITIAL_DELAY_SECONDS",
+        "MAINTENANCE_INTERVAL_SECONDS",
+        "MAINTENANCE_BATCH_LIMIT",
     ):
         if int(app.config.get(limit_name, 0)) <= 0:
             raise RuntimeError(f"{limit_name} must be a positive integer.")
@@ -199,6 +206,24 @@ def _validate_runtime_configuration(app: Flask) -> None:
             "DATAFORGE_PERSISTENT_STORAGE_ROOT is required when "
             "DATAFORGE_REQUIRE_PERSISTENT_STORAGE=1."
         )
+
+    if app.config.get("MAINTENANCE_WORKER_ENABLED"):
+        if environment not in {"production", "prod"}:
+            raise RuntimeError(
+                "The in-process maintenance worker can only be enabled in production."
+            )
+        if access_mode != "public":
+            raise RuntimeError(
+                "The guest-retention maintenance worker requires ACCESS_MODE=public."
+            )
+        if not app.config.get("REQUIRE_PERSISTENT_STORAGE"):
+            raise RuntimeError(
+                "The in-process maintenance worker requires persistent storage."
+            )
+        if app.config.get("DEBUG", False):
+            raise RuntimeError(
+                "The in-process maintenance worker cannot run with DEBUG enabled."
+            )
 
 
 def _prepare_storage(app: Flask) -> None:
@@ -576,5 +601,9 @@ def create_app(test_config: Any = None) -> Flask:
             ), 500
 
         return render_template("errors/500.html"), 500
+
+    if app.config.get("MAINTENANCE_WORKER_ENABLED") and not app.testing:
+        from .maintenance import start_guest_retention_worker
+        start_guest_retention_worker(app)
 
     return app
