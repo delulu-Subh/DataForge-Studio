@@ -1,6 +1,22 @@
 from pathlib import Path
 
 
+def test_render_free_profile_omits_persistent_and_paid_services():
+    project_root = Path(__file__).resolve().parents[2]
+    blueprint = (project_root / "render.yaml").read_text(encoding="utf-8")
+
+    assert "    plan: free" in blueprint
+    assert "disk:" not in blueprint
+    assert "DATAFORGE_PERSISTENT_STORAGE_ROOT" not in blueprint
+    assert "DATAFORGE_REQUIRE_PERSISTENT_STORAGE" not in blueprint
+    assert "DATAFORGE_VOLATILE_STORAGE_WARNING" in blueprint
+    assert '        value: "1"' in blueprint
+    assert "type: postgres" not in blueprint
+    assert "type: keyvalue" not in blueprint
+    assert "DATAFORGE_MAINTENANCE_WORKER_ENABLED" in blueprint
+    assert '        value: "0"' in blueprint
+
+
 def test_application_is_created(isolated_app_factory):
     app = isolated_app_factory()
 
