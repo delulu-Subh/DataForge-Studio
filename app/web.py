@@ -116,61 +116,104 @@ def _login_bucket(email):
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _login_locked(bucket_hash):
+def _login_ip_bucket():
+    material = str(request.remote_addr or "unknown").strip()
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+def _login_locked(bucket_hash, ip_hash=None):
     now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    cutoff = (now - timedelta(minutes=15)).isoformat()
     with connect(current_app.config["DATABASE_PATH"]) as connection:
         connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            """DELETE FROM auth_login_throttles
+               WHERE window_started_at < ?
+                 AND (locked_until IS NULL OR locked_until <= ?)""",
+            (cutoff, now_text),
+        )
+        connection.execute(
+            """DELETE FROM auth_login_ip_throttles
+               WHERE window_started_at < ?
+                 AND (locked_until IS NULL OR locked_until <= ?)""",
+            (cutoff, now_text),
+        )
         row = connection.execute(
             "SELECT failures,window_started_at,locked_until "
             "FROM auth_login_throttles WHERE bucket_hash=?",
             (bucket_hash,),
         ).fetchone()
-        if not row:
-            return False
-        if row["locked_until"]:
-            locked_until = datetime.fromisoformat(row["locked_until"])
-            if locked_until > now:
-                return True
-        window_start = datetime.fromisoformat(row["window_started_at"])
-        if now - window_start > timedelta(minutes=15):
-            connection.execute(
-                "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
-                (bucket_hash,),
+        if row:
+            locked_until = (
+                datetime.fromisoformat(row["locked_until"])
+                if row["locked_until"] else None
             )
-            return False
-        return int(row["failures"]) >= 8
+            window_start = datetime.fromisoformat(row["window_started_at"])
+            if (locked_until and locked_until > now) or (
+                now - window_start <= timedelta(minutes=15)
+                and int(row["failures"]) >= 8
+            ):
+                return True
+
+        if ip_hash:
+            ip_row = connection.execute(
+                "SELECT failures,window_started_at,locked_until "
+                "FROM auth_login_ip_throttles WHERE ip_hash=?",
+                (ip_hash,),
+            ).fetchone()
+            if ip_row:
+                ip_locked_until = (
+                    datetime.fromisoformat(ip_row["locked_until"])
+                    if ip_row["locked_until"] else None
+                )
+                ip_window_start = datetime.fromisoformat(ip_row["window_started_at"])
+                if (ip_locked_until and ip_locked_until > now) or (
+                    now - ip_window_start <= timedelta(minutes=15)
+                    and int(ip_row["failures"]) >= 30
+                ):
+                    return True
+        return False
 
 
-def _record_login_failure(bucket_hash):
+def _record_login_failure(bucket_hash, ip_hash=None):
     now = datetime.now(timezone.utc)
     now_text = now.isoformat()
+    cutoff = now - timedelta(minutes=15)
     with connect(current_app.config["DATABASE_PATH"]) as connection:
         connection.execute("BEGIN IMMEDIATE")
-        row = connection.execute(
-            "SELECT failures,window_started_at FROM auth_login_throttles "
-            "WHERE bucket_hash=?",
-            (bucket_hash,),
-        ).fetchone()
-        if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=15):
-            failures = 1
-            connection.execute(
-                """INSERT INTO auth_login_throttles
-                   (bucket_hash,failures,window_started_at,locked_until)
-                   VALUES(?,?,?,NULL)
-                   ON CONFLICT(bucket_hash) DO UPDATE SET
-                     failures=excluded.failures,
-                     window_started_at=excluded.window_started_at,
-                     locked_until=NULL""",
-                (bucket_hash, failures, now_text),
-            )
-        else:
+
+        def increment(table, key_column, key, threshold):
+            row = connection.execute(
+                f"SELECT failures,window_started_at FROM {table} WHERE {key_column}=?",
+                (key,),
+            ).fetchone()
+            if not row or now - datetime.fromisoformat(row["window_started_at"]) > timedelta(minutes=15):
+                connection.execute(
+                    f"""INSERT INTO {table}
+                        ({key_column},failures,window_started_at,locked_until)
+                        VALUES(?,?,?,NULL)
+                        ON CONFLICT({key_column}) DO UPDATE SET
+                          failures=excluded.failures,
+                          window_started_at=excluded.window_started_at,
+                          locked_until=NULL""",
+                    (key, 1, now_text),
+                )
+                return
+
             failures = int(row["failures"]) + 1
-            locked_until = (now + timedelta(minutes=15)).isoformat() if failures >= 8 else None
-            connection.execute(
-                """UPDATE auth_login_throttles
-                   SET failures=?,locked_until=? WHERE bucket_hash=?""",
-                (failures, locked_until, bucket_hash),
+            locked_until = (
+                (now + timedelta(minutes=15)).isoformat()
+                if failures >= threshold else None
             )
+            connection.execute(
+                f"UPDATE {table} SET failures=?,locked_until=? WHERE {key_column}=?",
+                (failures, locked_until, key),
+            )
+
+        increment("auth_login_throttles", "bucket_hash", bucket_hash, 8)
+        if ip_hash:
+            increment("auth_login_ip_throttles", "ip_hash", ip_hash, 30)
 
 
 @pages.get("/login")
@@ -187,7 +230,8 @@ def login_submit():
     email = str(request.form.get("email", "")).strip().lower()
     password = request.form.get("password", "")
     bucket = _login_bucket(email)
-    if _login_locked(bucket):
+    ip_bucket = _login_ip_bucket()
+    if _login_locked(bucket, ip_bucket):
         return render_template(
             "auth/login.html",
             login_error="Too many unsuccessful attempts. Try again in 15 minutes.",
@@ -216,9 +260,13 @@ def login_submit():
                 "DELETE FROM auth_login_throttles WHERE bucket_hash=?",
                 (bucket,),
             )
+            connection.execute(
+                "DELETE FROM auth_login_ip_throttles WHERE ip_hash=?",
+                (ip_bucket,),
+            )
 
     if not valid:
-        _record_login_failure(bucket)
+        _record_login_failure(bucket, ip_bucket)
         return render_template(
             "auth/login.html",
             login_error="Email or password is incorrect.",
