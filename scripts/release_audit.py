@@ -68,6 +68,7 @@ REQUIRED_FILES = (
     "scripts/expire_guest_workspaces.py",
     "scripts/dataforge_maintenance_report.py",
     "scripts/check_sqlite_integrity.py",
+    "scripts/benchmark_upload_pipeline.py",
     "scripts/run_security_audit.ps1",
     "scripts/visual_audit.py",
     "ops/backup_dataforge.ps1",
