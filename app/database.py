@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS public_guest_issuance (
  issued_count INTEGER NOT NULL DEFAULT 0,
  window_started_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS public_api_throttles (
+ ip_hash TEXT PRIMARY KEY,
+ request_count INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS datasets (
  id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
  filename TEXT NOT NULL, stored_name TEXT NOT NULL,
@@ -197,6 +202,54 @@ def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
                 (guest_user_id, email, "Anonymous visitor", digest, now_text),
             )
     return guest_user_id
+
+class PublicApiRateLimitError(Exception):
+    """Raised when a public client exceeds its API request budget."""
+
+
+def check_public_api_rate_limit(path, remote_addr=None, max_requests_per_minute=240):
+    """Atomically enforce a fixed one-minute API budget for a public client IP."""
+    try:
+        limit = int(max_requests_per_minute)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_requests_per_minute must be a positive integer.") from exc
+    if isinstance(max_requests_per_minute, bool) or limit < 1:
+        raise ValueError("max_requests_per_minute must be a positive integer.")
+
+    ip_hash = hashlib.sha256(str(remote_addr or "unknown").encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    cutoff_text = (now - timedelta(seconds=60)).isoformat()
+
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "DELETE FROM public_api_throttles WHERE window_started_at < ?",
+            (cutoff_text,),
+        )
+        row = conn.execute(
+            "SELECT request_count,window_started_at FROM public_api_throttles WHERE ip_hash=?",
+            (ip_hash,),
+        ).fetchone()
+        if row and row["window_started_at"] >= cutoff_text:
+            count = int(row["request_count"])
+            if count >= limit:
+                raise PublicApiRateLimitError(
+                    "Public API request limit reached. Retry after the current minute."
+                )
+            conn.execute(
+                "UPDATE public_api_throttles SET request_count=request_count+1 WHERE ip_hash=?",
+                (ip_hash,),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO public_api_throttles(ip_hash,request_count,window_started_at)
+                   VALUES(?,1,?) ON CONFLICT(ip_hash) DO UPDATE SET
+                   request_count=1,window_started_at=excluded.window_started_at""",
+                (ip_hash, now_text),
+            )
+        return True
+
 
 def ensure_basic_user(path, username):
     """Create the one shared-principal owner used by legacy Basic-auth mode.
