@@ -415,3 +415,42 @@ def test_csv_streamed_export_with_no_filter_matches_returns_header_only(
     assert table[0] == [
         column["name"] for column in dataset["profile"]["columns"]
     ]
+
+
+
+def test_csv_explorer_chunked_routes_preserve_mixed_column_dtype(web_app, monkeypatch):
+    client = web_app.test_client()
+    response = client.post(
+        "/api/v1/datasets/upload",
+        data={
+            "file": (
+                io.BytesIO(b"mixed,amount\n1,2\nword,3\n"),
+                "mixed-values.csv",
+            )
+        },
+        content_type="multipart/form-data",
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 201
+    dataset = response.get_json()["dataset"]
+    assert next(
+        column["dtype"]
+        for column in dataset["profile"]["columns"]
+        if column["name"] == "mixed"
+    ) == "object"
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Chunked CSV routes must not use full DataFrame loading.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    page = client.get(
+        f"/api/v1/datasets/{dataset['id']}/records?offset=0&limit=1"
+    )
+    assert page.status_code == 200
+    assert page.get_json()["rows"][0]["mixed"] == "1"
+    assert page.get_json()["rows"][0]["amount"] == 2
+
+    export = client.get(f"/api/v1/datasets/{dataset['id']}/export")
+    assert export.status_code == 200
+    assert b"1,2" in export.data
+    assert b"word,3" in export.data
