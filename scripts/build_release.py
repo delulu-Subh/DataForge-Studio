@@ -66,6 +66,7 @@ DOC_FILES = (
     "ANONYMOUS_WORKSPACE_RETENTION.md",
     "DATASET_PARSER_LIMITS.md",
     "BACKUP_RESTORE.md",
+    "MAINTENANCE_MONITORING.md",
     "REMEDIATION_SUMMARY.md",
     "TEST_REPORT.md",
     "UI_QA.md",
@@ -83,6 +84,7 @@ SCRIPT_FILES = (
     "test_backup_integrity.ps1",
     "test_backup_restore_workflow.ps1",
     "expire_guest_workspaces.py",
+    "dataforge_maintenance_report.py",
 )
 
 FORBIDDEN_ROOTS = {
@@ -211,6 +213,8 @@ def validate_archive_names(names: list[str]) -> None:
         f"{ARCHIVE_ROOT}/scripts/test_backup_integrity.ps1",
         f"{ARCHIVE_ROOT}/scripts/test_backup_restore_workflow.ps1",
         f"{ARCHIVE_ROOT}/scripts/expire_guest_workspaces.py",
+        f"{ARCHIVE_ROOT}/scripts/dataforge_maintenance_report.py",
+        f"{ARCHIVE_ROOT}/docs/MAINTENANCE_MONITORING.md",
         f"{ARCHIVE_ROOT}/ops/backup_integrity.ps1",
         f"{ARCHIVE_ROOT}/docs/DATASET_PARSER_LIMITS.md",
         f"{ARCHIVE_ROOT}/docs/ANONYMOUS_WORKSPACE_RETENTION.md",
