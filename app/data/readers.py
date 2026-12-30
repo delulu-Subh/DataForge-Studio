@@ -514,50 +514,54 @@ def _bounded_arrow_table_to_frame(
     return table.to_pandas()
 
 
-def _read_parquet(\n    path: Path,\n    max_rows: int | None,\n    max_columns: int | None = None,\n    max_total_cells: int | None = None,\n    max_expanded_bytes: int = 268_435_456,\n) -> pd.DataFrame:
-    if max_rows is None:
-        return pd.read_parquet(path)
+def _read_parquet(
+    path: Path,
+    max_rows: int | None,
+    max_columns: int | None = None,
+    max_total_cells: int | None = None,
+    max_expanded_bytes: int = 268_435_456,
+) -> pd.DataFrame:
     try:
         import pyarrow as pa
         import pyarrow.parquet as pq
     except ImportError as exc:
         raise DatasetReadError(
-            "Row-limited Parquet reading requires the optional pyarrow package. "
-            "Install the readers extra to enforce the configured row limit safely."
+            "Parquet reading with safety limits requires the optional pyarrow package."
         ) from exc
 
     parquet_file = pq.ParquetFile(path)
-    metadata = parquet_file.metadata
-    columns = int(metadata.num_columns)
-    rows = int(metadata.num_rows)
-    if max_columns is not None and columns > max_columns:
-        raise DatasetReadError(
-            f"Dataset exceeds the configured limit of {max_columns:,} columns."
+    metadata = getattr(parquet_file, "metadata", None)
+    if metadata is not None:
+        columns = int(metadata.num_columns)
+        rows = int(metadata.num_rows)
+        if max_columns is not None and columns > max_columns:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {max_columns:,} columns."
+            )
+        rows_to_read = min(rows, max_rows + 1) if max_rows is not None else rows
+        if max_total_cells is not None and rows_to_read * columns > max_total_cells:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+            )
+        uncompressed_bytes = sum(
+            int(metadata.row_group(index).total_byte_size)
+            for index in range(metadata.num_row_groups)
         )
-    rows_to_read = min(rows, max_rows + 1) if max_rows is not None else rows
-    if max_total_cells is not None and rows_to_read * columns > max_total_cells:
-        raise DatasetReadError(
-            f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
-        )
-    uncompressed_bytes = sum(
-        int(metadata.row_group(index).total_byte_size)
-        for index in range(metadata.num_row_groups)
-    )
-    if uncompressed_bytes > max_expanded_bytes:
-        raise DatasetReadError(
-            f"Parquet data expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
-        )
-    if max_rows is not None and rows > max_rows:
-        raise DatasetReadError(
-            f"Dataset exceeds the configured limit of {max_rows:,} rows."
-        )
-    batch_size = min(65_536, max_rows + 1)
+        if uncompressed_bytes > max_expanded_bytes:
+            raise DatasetReadError(
+                f"Parquet data expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
+            )
+        if max_rows is not None and rows > max_rows:
+            raise DatasetReadError(
+                f"Dataset exceeds the configured limit of {max_rows:,} rows."
+            )
+
+    batch_size = min(65_536, max_rows + 1) if max_rows is not None else 65_536
     batches = parquet_file.iter_batches(batch_size=batch_size)
     return _bounded_arrow_table_to_frame(
         pa, parquet_file.schema_arrow, batches, max_rows,
         max_columns=max_columns, max_total_cells=max_total_cells,
     )
-
 
 def _read_ipc(path: Path, max_rows: int | None) -> pd.DataFrame:
     try:
