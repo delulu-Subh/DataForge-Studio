@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import csv
 import json
+import struct
 import threading
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -144,6 +146,137 @@ def _preflight_csv(
     raise DatasetReadError(f"Could not decode delimited file during preflight: {last_error}")
 
 
+def _stream_zip_member_actual_bytes(
+    archive_path: Path,
+    entry: zipfile.ZipInfo,
+    *,
+    remaining_expanded_bytes: int,
+    max_compression_ratio: float,
+) -> int:
+    """Decompress a ZIP member from its raw compressed span with a hard output cap.
+
+    zipfile.ZipExtFile limits reads to the central-directory file_size. A crafted
+    archive can understate that field while the raw DEFLATE stream expands farther.
+    Reading the compressed span directly ensures the output limit is applied to
+    bytes actually emitted by the decompressor, independent of that metadata.
+    Only the ZIP methods used by ordinary Office files (stored and DEFLATE) are
+    accepted; other methods fail closed.
+    """
+    if remaining_expanded_bytes < 0 or max_compression_ratio <= 0:
+        raise DatasetReadError("Workbook archive safety limits are invalid.")
+    try:
+        archive_size = archive_path.stat().st_size
+        with archive_path.open("rb") as handle:
+            handle.seek(int(entry.header_offset))
+            local_header = handle.read(30)
+            if len(local_header) != 30:
+                raise DatasetReadError("Workbook archive has a truncated local member header.")
+            (
+                signature,
+                _version,
+                flags,
+                compression,
+                _mod_time,
+                _mod_date,
+                _crc,
+                _compressed_size,
+                _uncompressed_size,
+                filename_length,
+                extra_length,
+            ) = struct.unpack("<4s5H3I2H", local_header)
+            if signature != b"PK\x03\x04":
+                raise DatasetReadError("Workbook archive contains an invalid local member header.")
+            if flags & 0x1:
+                raise DatasetReadError("Encrypted workbook archive members are not supported.")
+            if flags != int(entry.flag_bits) or compression != int(entry.compress_type):
+                raise DatasetReadError("Workbook archive local and central member headers disagree.")
+            if compression not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}:
+                raise DatasetReadError("Workbook archive uses an unsupported compression method.")
+
+            data_offset = (
+                int(entry.header_offset) + 30 + int(filename_length) + int(extra_length)
+            )
+            compressed_size = int(entry.compress_size)
+            data_end = data_offset + compressed_size
+            if data_offset < 0 or data_end > archive_size:
+                raise DatasetReadError("Workbook archive member data extends beyond the archive.")
+            handle.seek(data_offset)
+
+            decompressor = (
+                zlib.decompressobj(-15)
+                if compression == zipfile.ZIP_DEFLATED
+                else None
+            )
+            member_bytes = 0
+            crc = 0
+
+            def accept_output(output: bytes) -> None:
+                nonlocal member_bytes, crc
+                if not output:
+                    return
+                member_bytes += len(output)
+                if member_bytes > remaining_expanded_bytes:
+                    raise DatasetReadError(
+                        "Workbook expands beyond the configured decompressed-byte safety limit."
+                    )
+                if member_bytes / max(1, compressed_size) > max_compression_ratio:
+                    raise DatasetReadError(
+                        "Workbook archive contains an entry with an unsafe compression ratio."
+                    )
+                crc = zlib.crc32(output, crc)
+
+            remaining_compressed = compressed_size
+            while remaining_compressed:
+                compressed_chunk = handle.read(min(65_536, remaining_compressed))
+                if not compressed_chunk:
+                    raise DatasetReadError("Workbook archive member compressed data is truncated.")
+                remaining_compressed -= len(compressed_chunk)
+
+                if decompressor is None:
+                    accept_output(compressed_chunk)
+                    continue
+
+                pending = compressed_chunk
+                while pending:
+                    previous_length = len(pending)
+                    output = decompressor.decompress(
+                        pending,
+                        max(1, remaining_expanded_bytes - member_bytes + 1),
+                    )
+                    pending = decompressor.unconsumed_tail
+                    accept_output(output)
+                    if decompressor.unused_data:
+                        raise DatasetReadError(
+                            "Workbook archive member has trailing data after its DEFLATE stream."
+                        )
+                    if pending and len(pending) == previous_length and not output:
+                        raise DatasetReadError(
+                            "Workbook archive DEFLATE stream could not make progress."
+                        )
+
+            if decompressor is not None:
+                output = decompressor.flush(
+                    max(1, remaining_expanded_bytes - member_bytes + 1)
+                )
+                accept_output(output)
+                if not decompressor.eof or decompressor.unused_data:
+                    raise DatasetReadError("Workbook archive contains an incomplete DEFLATE stream.")
+
+            if member_bytes != int(entry.file_size):
+                raise DatasetReadError(
+                    "Workbook archive member decompressed length does not match its directory record."
+                )
+            if (crc & 0xFFFFFFFF) != int(entry.CRC):
+                raise DatasetReadError(
+                    "Workbook archive member CRC does not match its directory record."
+                )
+            return member_bytes
+    except DatasetReadError:
+        raise
+    except (OSError, struct.error, zlib.error, ValueError) as exc:
+        raise DatasetReadError("Workbook archive member could not be safely decompressed.") from exc
+
+
 def _preflight_zip_container(
     path: Path,
     *,
@@ -172,40 +305,16 @@ def _preflight_zip_container(
                         f"Workbook expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
                     )
 
-                # Do not rely exclusively on central-directory sizes: count bytes
-                # actually emitted by decompression before openpyxl sees the file.
-                member_bytes = 0
-                try:
-                    with archive.open(entry, "r") as member:
-                        while True:
-                            chunk = member.read(65_536)
-                            if not chunk:
-                                break
-                            member_bytes += len(chunk)
-                            expanded_bytes += len(chunk)
-                            if expanded_bytes > max_expanded_bytes:
-                                raise DatasetReadError(
-                                    f"Workbook expands beyond the configured {max_expanded_bytes:,}-byte safety limit."
-                                )
-                            if (
-                                member_bytes
-                                and member_bytes / max(1, int(entry.compress_size))
-                                > max_compression_ratio
-                            ):
-                                raise DatasetReadError(
-                                    "Workbook archive contains an entry with an unsafe compression ratio."
-                                )
-                except DatasetReadError:
-                    raise
-                except Exception as exc:
-                    raise DatasetReadError(
-                        f"Workbook archive member could not be safely decompressed: {name}"
-                    ) from exc
-
-                if member_bytes != int(entry.file_size):
-                    raise DatasetReadError(
-                        f"Workbook archive member size does not match its directory record: {name}"
-                    )
+                # Decompress the raw compressed span. ZipExtFile reads only the
+                # central-directory file_size and could hide output beyond an
+                # understated size field.
+                member_bytes = _stream_zip_member_actual_bytes(
+                    path,
+                    entry,
+                    remaining_expanded_bytes=max_expanded_bytes - expanded_bytes,
+                    max_compression_ratio=max_compression_ratio,
+                )
+                expanded_bytes += member_bytes
     except zipfile.BadZipFile as exc:
         raise DatasetReadError("The workbook is not a valid ZIP-based Excel file.") from exc
     except OSError as exc:
