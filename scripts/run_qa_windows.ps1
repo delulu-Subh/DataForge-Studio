@@ -106,6 +106,18 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
     Write-Host "Running PowerShell restore-archive path validation tests..." -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "scripts\test_restore_archive_validation.ps1")
 
+    Write-Host "Parsing PowerShell operations and QA scripts..." -ForegroundColor Cyan
+    $PowerShellFiles = @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "ops") -Filter "*.ps1" -File -Recurse) + @(Get-ChildItem -LiteralPath (Join-Path $ProjectRoot "scripts") -Filter "*.ps1" -File -Recurse)
+    foreach ($PowerShellFile in $PowerShellFiles) {
+        $Tokens = $null
+        $ParseErrors = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($PowerShellFile.FullName, [ref]$Tokens, [ref]$ParseErrors)
+        if ($ParseErrors.Count -gt 0) {
+            $messages = ($ParseErrors | ForEach-Object { $_.Message }) -join "; "
+            throw "PowerShell syntax error in $($PowerShellFile.FullName): $messages"
+        }
+    }
+
     Write-Host "Running backup integrity regression tests..." -ForegroundColor Cyan
     & (Join-Path $ProjectRoot "scripts\test_backup_integrity.ps1")
 
