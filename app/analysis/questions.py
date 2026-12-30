@@ -15,6 +15,16 @@ def answer_supported_question(question, frame, numeric_columns, categorical_colu
     numeric = _mentioned_columns(text, numeric_columns)
     categorical = _mentioned_columns(text, categorical_columns)
     dates = _mentioned_columns(text, datetime_columns)
+    date_trend_terms = (
+        "trend", "over time", "daily", "day", "weekly", "week",
+        "monthly", "month", "yearly", "annual", "annually", "year", "changed",
+    )
+    if not dates and len(datetime_columns) == 1 and any(
+        term in text for term in date_trend_terms
+    ):
+        # A sole date column is an unambiguous choice for an explicit time-trend
+        # question; multiple date columns must still be named by the user.
+        dates = list(datetime_columns)
 
     relation_terms = ("related", "relationship", "correlation", "correlate", "associated")
     if any(term in text for term in relation_terms):
