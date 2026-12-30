@@ -441,6 +441,12 @@ def _persist_uploaded_dataset(file):
             max_rows=current_app.config["MAX_ROWS"],
             max_columns=current_app.config.get("MAX_COLUMNS", 500),
             max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+            max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+            max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+            max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+            max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+            max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+            max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO", 1_000),
         )
         profile = build_profile(frame)
     except (DatasetReadError, ValueError) as exc:
@@ -517,7 +523,7 @@ def dataset_preview(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000),max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH",250*1024*1024),max_field_chars=current_app.config.get("MAX_FIELD_CHARS",1_048_576),max_record_bytes=current_app.config.get("MAX_RECORD_BYTES",8_388_608),max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES",10_000),max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES",268_435_456),max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO",1_000))
     except Exception as exc: return jsonify({"error":"read_failed","message":str(exc)}),422
     try: offset=max(0,int(request.args.get("offset",0)))
     except ValueError: offset=0
@@ -533,7 +539,7 @@ def dataset_records(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000),max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH",250*1024*1024),max_field_chars=current_app.config.get("MAX_FIELD_CHARS",1_048_576),max_record_bytes=current_app.config.get("MAX_RECORD_BYTES",8_388_608),max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES",10_000),max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES",268_435_456),max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO",1_000))
         query=request.args.get("q","").strip()[:250]
         if query:
             mask=frame.astype("string").apply(lambda col: col.str.contains(query,case=False,na=False,regex=False)).any(axis=1)
@@ -576,7 +582,7 @@ def export_dataset_view(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000),max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH",250*1024*1024),max_field_chars=current_app.config.get("MAX_FIELD_CHARS",1_048_576),max_record_bytes=current_app.config.get("MAX_RECORD_BYTES",8_388_608),max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES",10_000),max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES",268_435_456),max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO",1_000))
         query=request.args.get("q","").strip()[:250]
         if query:
             mask=frame.astype("string").apply(lambda col: col.str.contains(query,case=False,na=False,regex=False)).any(axis=1)
