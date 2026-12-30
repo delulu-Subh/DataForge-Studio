@@ -1123,3 +1123,68 @@ def test_columnar_sorted_records_use_disk_backed_page_reader(
     assert [row["Amount"] for row in payload["rows"]] == expected["Amount"].tolist()
     assert payload["offset"] == 2
     assert payload["limit"] == 3
+
+@pytest.mark.parametrize("extension", ["parquet", "arrow"])
+def test_columnar_sorted_export_streams_with_bounded_disk_spools(
+    web_app, monkeypatch, extension
+):
+    import csv
+    import pandas as pd
+    from pathlib import Path
+    from urllib.parse import urlencode
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+    sample_path = Path(__file__).resolve().parents[2] / "examples" / "sales_demo.csv"
+    source_frame = pd.read_csv(sample_path)
+    original_repo_factory = __import__("app.web", fromlist=["repo"]).repo
+
+    def columnar_repo_factory():
+        repository = original_repo_factory()
+
+        class ColumnarRepository:
+            def get_dataset(self, identifier):
+                item = repository.get_dataset(identifier)
+                if item is not None:
+                    item["extension"] = extension
+                return item
+
+        return ColumnarRepository()
+
+    def bounded_columnar_frames(path, selected_extension, **kwargs):
+        assert selected_extension == extension
+        yield source_frame.iloc[:20].copy()
+        yield source_frame.iloc[20:].copy()
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Sorted columnar exports must use disk-backed bounded readers.")
+
+    monkeypatch.setattr("app.web.repo", columnar_repo_factory)
+    monkeypatch.setattr("app.web.iter_columnar_frames", bounded_columnar_frames)
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+
+    filters = json.dumps([
+        {"column": "Amount", "operator": "gt", "value": 30}
+    ])
+    query = urlencode({
+        "filters": filters,
+        "sort_by": "Amount",
+        "sort_dir": "asc",
+    })
+    response = client.get(f"/api/v1/datasets/{dataset_id}/export?{query}")
+    assert response.status_code == 200, response.get_data(as_text=True)
+    assert response.mimetype == "text/csv"
+    text_data = response.get_data(as_text=True)
+    assert text_data.startswith("\ufeff")
+    table = list(csv.reader(io.StringIO(text_data.lstrip("\ufeff"))))
+    amount_index = table[0].index("Amount")
+    actual = [float(row[amount_index]) for row in table[1:]]
+    expected = (
+        source_frame.loc[source_frame["Amount"] > 30, "Amount"]
+        .sort_values(kind="mergesort")
+        .astype(float)
+        .tolist()
+    )
+    assert actual == expected
+    response.close()
