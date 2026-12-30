@@ -1022,6 +1022,11 @@ def iter_csv_sorted_export(
                         output_buffer.clear()
                 if output_buffer:
                     yield bytes(output_buffer)
+            except sqlite3.Error as exc:
+                raise DatasetReadError(
+                    "Unable to build sorted CSV export within the configured "
+                    f"{spool_limit:,}-byte temporary-database limit: {exc}"
+                ) from exc
             finally:
                 connection.close()
 
