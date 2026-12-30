@@ -1410,3 +1410,43 @@ def test_bounded_non_sorted_export_spool_is_removed_on_early_response_close(
         assert (spools[0] / "export.csv").is_file()
         response.close()
         assert not spools[0].exists()
+
+def test_normalized_csv_chunk_writer_enforces_byte_cap_before_writing():
+    import io
+    import pandas as pd
+    from app.data.readers import DatasetReadError
+    from app.web import _write_bounded_frame_csv
+
+    output = io.StringIO()
+    frame = pd.DataFrame({"customer": ["A customer row that is too large"]})
+    with pytest.raises(DatasetReadError, match="configured 8-byte temporary limit"):
+        _write_bounded_frame_csv(
+            output,
+            frame,
+            include_header=True,
+            current_size=0,
+            max_bytes=8,
+            label="The normalized test file",
+        )
+    assert output.getvalue() == ""
+
+
+def test_filtered_export_spool_rejects_oversized_chunk_and_cleans_up(
+    web_app, tmp_path, monkeypatch
+):
+    import pandas as pd
+    from app.data.readers import DatasetReadError
+    from app.web import _bounded_frame_csv_response
+
+    monkeypatch.setitem(web_app.config, "TEMP_FOLDER", str(tmp_path))
+    monkeypatch.setitem(web_app.config, "MAX_SORTED_EXPORT_SPOOL_BYTES", 8)
+    with web_app.test_request_context("/"):
+        with pytest.raises(DatasetReadError, match="would exceed the configured 8-byte"):
+            _bounded_frame_csv_response(
+                {"id": "spool-limit-export"},
+                [pd.DataFrame({"customer": ["A customer row that is too large"]})],
+                ["customer"],
+                "",
+                [],
+            )
+    assert list(tmp_path.iterdir()) == []
