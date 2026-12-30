@@ -326,15 +326,21 @@ def _read_csv(path: Path, delimiter: str | None = None, nrows: int | None = None
 
 
 def _normalized_column_names(columns: Iterable[Any]) -> list[str]:
-    """Match Pandas' default duplicate-header naming for stable Explorer schemas."""
-    output: list[str] = []
+    """Match Pandas' duplicate-header naming, including future-name collisions."""
+    original_names = [
+        str(column).strip() or f"Unnamed: {index}"
+        for index, column in enumerate(columns)
+    ]
+    reserved = set(original_names)
     seen: set[str] = set()
+    output: list[str] = []
     next_suffix: dict[str, int] = {}
-    for index, original in enumerate(columns):
-        column = str(original).strip() or f"Unnamed: {index}"
+    for column in original_names:
         candidate = column
         suffix = next_suffix.get(column, 0)
-        while candidate in seen:
+        while candidate in seen or (
+            candidate != column and candidate in reserved
+        ):
             suffix += 1
             candidate = f"{column}.{suffix}"
         seen.add(candidate)
