@@ -80,6 +80,10 @@ services:
       - key: DATAFORGE_MAX_STORAGE_BYTES_PER_GUEST
         value: "104857600"
 
+      # Service-wide upload cap is below the 1 GiB persistent disk size.
+      - key: DATAFORGE_MAX_TOTAL_STORAGE_BYTES
+        value: "536870912"
+
       - key: DATAFORGE_MAX_ANALYSIS_RUNS_PER_GUEST
         value: "30"
 
