@@ -1521,6 +1521,7 @@ def read_excel_page(
     columns: list[str],
     dtype_map: dict[str, str] | None = None,
     datetime_dtypes: dict[str, str] | None = None,
+    transform=None,
 ) -> tuple[pd.DataFrame, int]:
     """Read an XLSX/XLSM page using openpyxl read-only row iteration.
 
@@ -1576,6 +1577,10 @@ def read_excel_page(
 
     workbook = None
     page_rows: list[tuple[int, tuple[Any, ...]]] = []
+    selected_parts: list[pd.DataFrame] = []
+    row_batch: list[tuple[Any, ...]] = []
+    pending_blank_rows: list[tuple[Any, ...]] = []
+    matched_rows = 0
     header_values: tuple[Any, ...] | None = None
     last_nonempty_row = 0
     last_nonempty_column = 0
@@ -1595,6 +1600,50 @@ def read_excel_page(
 
     def clean_cell(value: Any) -> Any:
         return None if is_missing(value) else value
+
+    def process_excel_batch(rows: list[tuple[Any, ...]]) -> None:
+        nonlocal matched_rows
+        if not rows:
+            return
+        normalized_rows = []
+        for row in rows:
+            values = [clean_cell(value) for value in row[:len(columns)]]
+            values.extend([None] * (len(columns) - len(values)))
+            normalized_rows.append(values)
+        frame = pd.DataFrame(normalized_rows, columns=columns)
+        for column, dtype in (dtype_map or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                frame[column] = frame[column].astype(dtype)
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time dtype for Excel column '{column}'."
+                ) from exc
+        for column, dtype in (datetime_dtypes or {}).items():
+            if column not in frame.columns:
+                continue
+            try:
+                if dtype.startswith("datetime64[ns, ") and dtype.endswith("]"):
+                    timezone = dtype[len("datetime64[ns, "):-1]
+                    values = pd.to_datetime(frame[column], errors="coerce", utc=True)
+                    frame[column] = values.dt.tz_convert(timezone)
+                else:
+                    frame[column] = pd.to_datetime(frame[column], errors="coerce")
+            except (TypeError, ValueError) as exc:
+                raise DatasetPageUnsupported(
+                    f"Could not preserve the upload-time datetime dtype for Excel column '{column}'."
+                ) from exc
+        filtered = transform(frame)
+        if not isinstance(filtered, pd.DataFrame):
+            raise DatasetReadError("Data Explorer Excel filter did not return a DataFrame.")
+        filtered_end = matched_rows + len(filtered)
+        if filtered_end > page_offset and matched_rows < page_end:
+            slice_start = max(0, page_offset - matched_rows)
+            slice_end = min(len(filtered), page_end - matched_rows)
+            if slice_end > slice_start:
+                selected_parts.append(filtered.iloc[slice_start:slice_end].copy())
+        matched_rows = filtered_end
 
     try:
         workbook = load_workbook(
@@ -1638,8 +1687,21 @@ def read_excel_page(
                 raise DatasetReadError(
                     f"Dataset exceeds the configured limit of {cell_limit:,} cells."
                 )
-            if page_offset <= physical_data_rows - 1 < page_end:
-                page_rows.append((physical_data_rows - 1, row_values))
+            if transform is None:
+                if page_offset <= physical_data_rows - 1 < page_end:
+                    page_rows.append((physical_data_rows - 1, row_values))
+            elif nonempty_positions:
+                if pending_blank_rows:
+                    row_batch.extend(pending_blank_rows)
+                    pending_blank_rows.clear()
+                row_batch.append(row_values)
+                if len(row_batch) >= 2_000:
+                    process_excel_batch(row_batch)
+                    row_batch.clear()
+            else:
+                # Delay blank rows until a later non-empty row proves they are
+                # internal; trailing worksheet blanks are excluded like pandas.
+                pending_blank_rows.append(row_values)
     except DatasetReadError:
         raise
     except Exception as exc:
@@ -1669,12 +1731,22 @@ def read_excel_page(
             "The Excel worksheet header differs from the upload-time dataset profile."
         )
 
-    selected_rows = [
-        [clean_cell(value) for value in row[:used_columns]]
-        for ordinal, row in page_rows
-        if ordinal < last_nonempty_row
-    ]
-    frame = pd.DataFrame(selected_rows, columns=actual_columns)
+    if transform is not None and row_batch:
+        process_excel_batch(row_batch)
+        row_batch.clear()
+
+    if transform is None:
+        selected_rows = [
+            [clean_cell(value) for value in row[:used_columns]]
+            for ordinal, row in page_rows
+            if ordinal < last_nonempty_row
+        ]
+        frame = pd.DataFrame(selected_rows, columns=actual_columns)
+    else:
+        frame = (
+            pd.concat(selected_parts, ignore_index=True)
+            if selected_parts else pd.DataFrame(columns=columns)
+        )
     if len(frame.columns) > len(columns):
         raise DatasetPageUnsupported(
             "The Excel page contains more columns than the upload-time profile."
