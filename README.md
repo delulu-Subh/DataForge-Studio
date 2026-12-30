@@ -41,6 +41,12 @@ Optional readers:
 
 The optional readers are deliberately separated from the core application dependencies.
 
+## Dataset parser safety
+
+Upload parsing enforces configurable file-size, row, column, total-cell, field-size and record-size limits. ZIP-based Excel workbooks also receive archive-entry, expansion-size and compression-ratio checks. CSV, JSON Lines, JSON, Excel and Parquet readers perform format-specific preflight checks before DataFrame materialization. The background analysis worker applies the same reader limits when it reloads an uploaded file.
+
+See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific behavior, defaults and operational caveats.
+
 ## Windows installation
 
 Open PowerShell in the extracted project directory:
