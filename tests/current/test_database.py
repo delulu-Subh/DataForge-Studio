@@ -595,3 +595,44 @@ def test_service_wide_storage_quota_spans_multiple_guest_workspaces(tmp_path):
             record("d2", "guest_b", 50), max_total_storage_bytes=100
         )
     assert Repository(database, owner_id="guest_b").get_dataset("d2") is None
+
+
+def test_service_wide_report_quota_reserves_jobs_across_guest_owners(tmp_path):
+    database = tmp_path / "global-report-quota.sqlite3"
+    init_db(database)
+    from app.database import connect
+
+    with connect(database) as connection:
+        for owner in ("guest_a", "guest_b"):
+            connection.execute(
+                "INSERT INTO users(id,email,created_at) VALUES(?,?,?)",
+                (owner, f"{owner}@example.invalid", "now"),
+            )
+            connection.execute(
+                """INSERT INTO datasets
+                   (id,owner_id,filename,stored_name,extension,file_size,sha256,
+                    row_count,column_count,created_at,profile_json)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                (f"d-{owner}", owner, "data.csv", f"{owner}.csv", "csv", 1,
+                 "hash", 1, 1, "now", "{}"),
+            )
+
+    def job(job_id, dataset_id):
+        return {
+            "id": job_id, "dataset_id": dataset_id, "status": "queued",
+            "progress": 0, "stage": "queued", "config": {},
+            "created_at": "now", "updated_at": "now",
+        }
+
+    Repository(database, owner_id="guest_a").create_job(
+        job("job-a", "d-guest_a"),
+        max_active_jobs=5,
+        max_total_analysis_runs=1,
+    )
+    with pytest.raises(WorkspaceQuotaExceeded, match="service-wide limit"):
+        Repository(database, owner_id="guest_b").create_job(
+            job("job-b", "d-guest_b"),
+            max_active_jobs=5,
+            max_total_analysis_runs=1,
+        )
+    assert Repository(database, owner_id="guest_b").get_job("job-b") is None
