@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS auth_login_throttles (
  window_started_at TEXT NOT NULL,
  locked_until TEXT
 );
+CREATE TABLE IF NOT EXISTS public_guest_issuance (
+ ip_hash TEXT PRIMARY KEY,
+ issued_count INTEGER NOT NULL DEFAULT 0,
+ window_started_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS datasets (
  id TEXT PRIMARY KEY, owner_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
  filename TEXT NOT NULL, stored_name TEXT NOT NULL,
@@ -130,11 +135,15 @@ def connect(path):
         conn.close()
 
 
-def ensure_public_guest(path, guest_user_id):
-    """Create a browser-session guest principal for anonymous public access.
+class PublicGuestRateLimitError(Exception):
+    """Raised when an IP exceeds the anonymous workspace issuance limit."""
 
-    The caller supplies a random ID kept only in Flask's signed session cookie.
-    Guest principals use a non-login auth provider and are always owner-scoped.
+
+def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
+    """Create a browser-session guest principal with bounded issuance per IP.
+
+    Existing session principals do not consume issuance quota. The SQLite
+    transaction serializes concurrent first-time guest creation across workers.
     """
     guest_user_id = str(guest_user_id or "").strip().lower()
     token = guest_user_id.removeprefix("guest_")
@@ -147,15 +156,42 @@ def ensure_public_guest(path, guest_user_id):
 
     digest = hashlib.sha256(token.encode("ascii")).hexdigest()
     email = f"guest-{digest}@anonymous.dataforge.invalid"
-    with connect(path) as conn:
-        conn.execute(
-            """INSERT OR IGNORE INTO users
-               (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
-               VALUES(?,?,?,'anonymous',?,'member',1,?)""",
-            (guest_user_id, email, "Anonymous visitor", digest, now_iso()),
-        )
-    return guest_user_id
+    ip_hash = hashlib.sha256(str(remote_addr or "unknown").encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+    now_text = now.isoformat()
+    cutoff_text = (now - __import__("datetime").timedelta(hours=1)).isoformat()
 
+    with connect(path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT id FROM users WHERE id=?", (guest_user_id,)).fetchone()
+        if not existing:
+            bucket = conn.execute(
+                "SELECT issued_count, window_started_at FROM public_guest_issuance WHERE ip_hash=?",
+                (ip_hash,),
+            ).fetchone()
+            if bucket and bucket["window_started_at"] >= cutoff_text:
+                if int(bucket["issued_count"]) >= max(1, int(max_per_hour)):
+                    raise PublicGuestRateLimitError(
+                        "Anonymous workspace creation limit reached. Try again later."
+                    )
+                conn.execute(
+                    "UPDATE public_guest_issuance SET issued_count=issued_count+1 WHERE ip_hash=?",
+                    (ip_hash,),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO public_guest_issuance(ip_hash,issued_count,window_started_at)
+                       VALUES(?,1,?) ON CONFLICT(ip_hash) DO UPDATE SET
+                       issued_count=1,window_started_at=excluded.window_started_at""",
+                    (ip_hash, now_text),
+                )
+            conn.execute(
+                """INSERT OR IGNORE INTO users
+                   (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
+                   VALUES(?,?,?,'anonymous',?,'member',1,?)""",
+                (guest_user_id, email, "Anonymous visitor", digest, now_text),
+            )
+    return guest_user_id
 
 def ensure_basic_user(path, username):
     """Create the one shared-principal owner used by legacy Basic-auth mode.
