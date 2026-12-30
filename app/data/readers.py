@@ -673,7 +673,7 @@ def read_csv_sorted_page(
                         real_value = None
                         if not is_null:
                             if sort_kind == "boolean":
-                                if not isinstance(value, bool) and type(value).__name__ != "bool_":
+                                if not pd.api.types.is_bool(value):
                                     raise DatasetSortUnsupported(
                                         "The sort column contains values incompatible with its declared boolean dtype."
                                     )

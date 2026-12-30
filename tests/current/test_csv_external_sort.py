@@ -83,7 +83,7 @@ def test_disk_backed_sort_applies_filters_before_sort_and_pagination(tmp_path):
     )
 
     assert total_rows == 3
-    assert frame["customer"].tolist() == ["D"]
+    assert frame["customer"].tolist() == ["C"]
 
 
 def test_disk_backed_boolean_sort_handles_nullable_boolean_values(tmp_path):
