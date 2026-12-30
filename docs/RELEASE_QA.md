@@ -333,3 +333,10 @@ The Windows QA workflow runs a small 1,000-row, six-column CSV with two concurre
 Added \`scripts/fuzz_dataset_readers.py\` and a fixed-seed regression test. It creates bounded mutated CSV, JSON and JSONL payloads (truncation, byte replacement, malformed suffixes and duplication) and exercises the production \`read_dataset\` entry point with row, column, cell, field, record and file-size limits. A case is considered safe only when it is rejected with \`DatasetReadError\` or returns a DataFrame within all configured limits. The Windows QA workflow runs 250 cases with a fixed seed.
 
 This is deterministic mutation smoke testing. It is not coverage-guided fuzzing, memory isolation, a parser sandbox, or an independent penetration test. Formal fuzzing and security assessment remain separate release gates.
+
+
+## Disk-backed Data Explorer numeric-sort benchmark
+
+Added \`scripts/benchmark_explorer_sort.py\` to exercise \`read_csv_sorted_page\` over a deterministic numeric CSV fixture. It builds the temporary SQLite sort index, requests a middle page, verifies the globally ordered values and reports wall time, rows/second and Python allocation peaks. The Windows QA workflow runs 25,000 rows × 8 columns and fetches one 100-row page. The temporary fixture and sort index are removed after the command.
+
+The benchmark is local and directional. It does not measure multiple simultaneous users, cloud-disk throughput, network behavior or production WSGI capacity. String/object sorts and sorted exports remain on the full-frame path.
