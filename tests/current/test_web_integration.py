@@ -490,7 +490,7 @@ def test_csv_data_explorer_numeric_sort_uses_disk_backed_page_reader(
         f"/api/v1/datasets/{dataset['id']}/records"
         "?sort_by=amount&sort_dir=asc&offset=1&limit=2"
     )
-    assert sorted_page.status_code == 200
+    assert sorted_page.status_code == 200, sorted_page.get_json()
     payload = sorted_page.get_json()
     assert payload["total_rows"] == 4
     assert [row["customer"] for row in payload["rows"]] == ["A", "C"]
@@ -499,7 +499,7 @@ def test_csv_data_explorer_numeric_sort_uses_disk_backed_page_reader(
         f"/api/v1/datasets/{dataset['id']}/records"
         "?sort_by=amount&sort_dir=desc&offset=0&limit=3"
     )
-    assert descending.status_code == 200
+    assert descending.status_code == 200, descending.get_json()
     assert [row["customer"] for row in descending.get_json()["rows"]] == [
         "A", "C", "B"
     ]
