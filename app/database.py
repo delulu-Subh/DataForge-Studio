@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS users (
  is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0,1)),
  session_version TEXT NOT NULL DEFAULT '1',
  created_at TEXT NOT NULL,
- last_login_at TEXT
+ last_login_at TEXT,
+ last_seen_at TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_provider_subject
  ON users(auth_provider, auth_subject) WHERE auth_subject IS NOT NULL;
@@ -117,6 +118,7 @@ def init_db(path):
             _add_column_if_missing(conn, "jobs", "cancel_requested", "INTEGER NOT NULL DEFAULT 0")
             _add_column_if_missing(conn, "jobs", "started_at", "TEXT")
             _add_column_if_missing(conn, "jobs", "finished_at", "TEXT")
+            _add_column_if_missing(conn, "users", "last_seen_at", "TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_datasets_owner_created "
                 "ON datasets(owner_id, created_at DESC, id DESC)"
@@ -207,9 +209,17 @@ def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
                 )
             conn.execute(
                 """INSERT OR IGNORE INTO users
-                   (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at)
-                   VALUES(?,?,?,'anonymous',?,'member',1,?)""",
-                (guest_user_id, email, "Anonymous visitor", digest, now_text),
+                   (id,email,display_name,auth_provider,auth_subject,role,is_active,created_at,last_seen_at)
+                   VALUES(?,?,?,'anonymous',?,'member',1,?,?)""",
+                (guest_user_id, email, "Anonymous visitor", digest, now_text, now_text),
+            )
+        else:
+            seen_before = (now - timedelta(minutes=15)).isoformat()
+            conn.execute(
+                """UPDATE users SET last_seen_at=?
+                   WHERE id=? AND auth_provider='anonymous'
+                   AND (last_seen_at IS NULL OR last_seen_at < ?)""",
+                (now_text, guest_user_id, seen_before),
             )
     return guest_user_id
 
