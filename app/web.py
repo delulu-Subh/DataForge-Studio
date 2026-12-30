@@ -360,23 +360,6 @@ def _persist_uploaded_dataset(file):
     stored_name = f"{dataset_id}.{extension}"
     path = Path(current_app.config["UPLOAD_FOLDER"]) / stored_name
     file.save(path)
-    try:
-        frame = read_dataset(
-            path,
-            extension,
-            max_rows=current_app.config["MAX_ROWS"],
-            max_columns=current_app.config.get("MAX_COLUMNS", 500),
-            max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
-        )
-        profile = build_profile(frame)
-    except (DatasetReadError, ValueError) as exc:
-        path.unlink(missing_ok=True)
-        return None, str(exc), 422
-    except Exception:
-        path.unlink(missing_ok=True)
-        current_app.logger.exception("Dataset profiling failed")
-        return None, "The file was uploaded but could not be profiled.", 422
-
     stat = path.stat()
     public_quotas = str(current_app.config.get("ACCESS_MODE", "local")).lower() == "public"
     if public_quotas:
@@ -395,6 +378,23 @@ def _persist_uploaded_dataset(file):
         ):
             path.unlink(missing_ok=True)
             return None, "This anonymous workspace has reached its upload-storage limit.", 429
+
+    try:
+        frame = read_dataset(
+            path,
+            extension,
+            max_rows=current_app.config["MAX_ROWS"],
+            max_columns=current_app.config.get("MAX_COLUMNS", 500),
+            max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+        )
+        profile = build_profile(frame)
+    except (DatasetReadError, ValueError) as exc:
+        path.unlink(missing_ok=True)
+        return None, str(exc), 422
+    except Exception:
+        path.unlink(missing_ok=True)
+        current_app.logger.exception("Dataset profiling failed")
+        return None, "The file was uploaded but could not be profiled.", 422
 
     record = {
         "id": dataset_id,
