@@ -19,7 +19,11 @@ from threading import Barrier
 from typing import Any
 
 from app import create_app
-from scripts.benchmark_csv_parser import generate_csv
+
+if __package__:
+    from .benchmark_csv_parser import generate_csv
+else:
+    from benchmark_csv_parser import generate_csv
 
 
 def _percentile(values: list[float], percentile: float) -> float:
