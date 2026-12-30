@@ -709,10 +709,10 @@ def dataset_records(dataset_id):
                 })
             except Exception as exc:
                 from .analysis.engine import AnalysisError
-                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
-                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
                 if isinstance(exc, DatasetReadError):
                     return jsonify({"error":"read_failed","message":str(exc)}),422
+                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
                 current_app.logger.exception("Chunked Data Explorer page failed")
                 return jsonify({"error":"explorer_failed","message":str(exc)}),422
 
@@ -769,7 +769,7 @@ def export_dataset_view(dataset_id):
         if not isinstance(requested_filters, list) or len(requested_filters) > 20:
             return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
         sort_by = request.args.get("sort_by")
-        if not query and not requested_filters and not sort_by:
+        if not sort_by:
             schema_columns = [
                 str(column.get("name"))
                 for column in dataset["profile"].get("columns", [])
@@ -802,21 +802,46 @@ def export_dataset_view(dataset_id):
                     max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
                     dtype_map=_dataset_csv_dtype_map(dataset),
                 )
+                chunk_iterator = iter(chunks)
+                first_raw_chunk = next(chunk_iterator, None)
+                first_filtered_chunk = (
+                    _filter_explorer_chunk(first_raw_chunk, query, requested_filters)
+                    if first_raw_chunk is not None else None
+                )
             except DatasetReadError as exc:
                 return jsonify({"error":"export_failed","message":str(exc)}),422
+            except Exception as exc:
+                from .analysis.engine import AnalysisError
+                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
+                current_app.logger.exception("Could not initialize streamed dataset export")
+                return jsonify({"error":"export_failed","message":str(exc)}),422
 
+            from itertools import chain
             from .exports import iter_frame_csv
 
             def stream_export():
-                first_chunk = True
-                for chunk in chunks:
-                    selected = chunk[columns]
+                # Emit one BOM/header even when filtering produces zero records.
+                yield from iter_frame_csv(
+                    pd.DataFrame(columns=columns),
+                    include_bom=True,
+                    include_header=True,
+                )
+                filtered_chunks = chain(
+                    [first_filtered_chunk] if first_filtered_chunk is not None else [],
+                    (
+                        _filter_explorer_chunk(chunk, query, requested_filters)
+                        for chunk in chunk_iterator
+                    ),
+                )
+                for filtered in filtered_chunks:
+                    if filtered.empty:
+                        continue
                     yield from iter_frame_csv(
-                        selected,
-                        include_bom=first_chunk,
-                        include_header=first_chunk,
+                        filtered[columns],
+                        include_bom=False,
+                        include_header=False,
                     )
-                    first_chunk = False
 
             return Response(
                 stream_export(),
