@@ -341,7 +341,7 @@ def iter_frame_csv(frame, *, flush_bytes=65_536):
 
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    yield b"\\xef\\xbb\\xbf"
+    yield b"\xef\xbb\xbf"
 
     writer.writerow([_csv_safe(column) for column in frame.columns])
     yield output.getvalue().encode("utf-8")
