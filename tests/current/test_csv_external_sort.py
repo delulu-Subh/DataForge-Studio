@@ -70,17 +70,18 @@ def test_disk_backed_boolean_sort_handles_nullable_boolean_values(tmp_path):
     assert frame["customer"].tolist() == ["B", "A", "C"]
 
 
-def test_disk_backed_sort_supports_explicit_text_columns(tmp_path):
+def test_disk_backed_sort_supports_explicit_text_columns_and_lexical_order(tmp_path):
     path = tmp_path / "object-sort.csv"
-    path.write_text("label\nbeta\nalpha\n", encoding="utf-8")
+    path.write_text("label\n2\n10\n1\n", encoding="utf-8")
     frame, total_rows = read_csv_sorted_page(
         path, "csv", sort_by="label", ascending=True,
         offset=0, limit=10,
         dtype_map={"label": "object"},
         reader_options=reader_options(), temp_dir=tmp_path,
     )
-    assert total_rows == 2
-    assert frame["label"].tolist() == ["alpha", "beta"]
+    assert total_rows == 3
+    # Object/string CSV values sort lexically, not as numbers.
+    assert frame["label"].tolist() == ["1", "10", "2"]
 
 
 def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_path):
