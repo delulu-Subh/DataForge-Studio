@@ -1869,6 +1869,47 @@ def dataset_records(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
 
+        elif not sort_by and _can_stream_explorer_filters(dataset, requested_filters):
+            schema_columns, dtype_map, datetime_dtypes = _dataset_json_dtypes(dataset)
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    visible_columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+                if (
+                    not isinstance(visible_columns, list)
+                    or not visible_columns
+                    or any(column not in schema_columns for column in visible_columns)
+                ):
+                    return jsonify({"error":"invalid_columns","message":"Select one or more valid dataset columns."}),400
+            else:
+                visible_columns = schema_columns
+            try:
+                frames = iter_columnar_frames(
+                    Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+                    dataset["extension"].lower(),
+                    max_rows=current_app.config["MAX_ROWS"],
+                    max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                    max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                    max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                    max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES", 268_435_456),
+                    columns=schema_columns,
+                )
+                return _bounded_frame_csv_response(
+                    dataset, frames, visible_columns, query, requested_filters
+                )
+            except DatasetPageUnsupported:
+                pass
+            except DatasetReadError as exc:
+                return jsonify({"error":"export_failed","message":str(exc)}),422
+            except Exception as exc:
+                from .analysis.engine import AnalysisError
+                if isinstance(exc, (AnalysisError, ValueError, TypeError)):
+                    return jsonify({"error":"invalid_filter","message":str(exc)}),400
+                current_app.logger.exception("Could not initialize bounded columnar export")
+                return jsonify({"error":"export_failed","message":str(exc)}),422
+
     if dataset["extension"].lower() in {"xlsx", "xlsm"}:
         query = request.args.get("q", "").strip()[:250]
         try:
