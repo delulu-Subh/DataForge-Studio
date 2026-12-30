@@ -196,3 +196,17 @@ def test_arrow_ipc_uses_bounded_dataset_scanner(tmp_path, monkeypatch):
 
     assert observed["batch_size"] == 3
     assert observed["converted_rows"] == 3
+
+
+def test_column_limit_rejects_wide_dataset(tmp_path):
+    path = tmp_path / "wide.csv"
+    path.write_text("a,b,c\\n1,2,3\\n", encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="configured limit of 2 columns"):
+        read_dataset(path, max_columns=2)
+
+
+def test_total_cell_limit_rejects_large_table(tmp_path):
+    path = tmp_path / "cells.csv"
+    path.write_text("a,b\\n1,2\\n3,4\\n", encoding="utf-8")
+    with pytest.raises(DatasetReadError, match="configured limit of 3 cells"):
+        read_dataset(path, max_total_cells=3)
