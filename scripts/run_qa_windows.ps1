@@ -130,6 +130,12 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
         throw "Python compilation failed."
     }
 
+    Write-Host "Running bounded concurrent CSV parser benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_upload_pipeline.py --rows 10000 --columns 8 --concurrency 2 --iterations 2 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The bounded parser benchmark failed."
+    }
+
     & $QaPython -m pytest -q
     if ($LASTEXITCODE -ne 0) {
         throw "The complete pytest suite failed. Review the test output above."
