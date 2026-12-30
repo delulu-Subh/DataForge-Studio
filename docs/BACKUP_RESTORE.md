@@ -24,11 +24,12 @@ The script:
 
 1. Checks for matching DataForge Python processes as a second guard. This process scan is best-effort; the operator must stop the actual service first.
 2. Copies **instance/** and **reports/** into a staging directory.
-3. Creates the manifest and compresses the staged copy.
-4. Rejects unsafe ZIP paths, symbolic links, duplicate/case-colliding entries, excessive archive expansion, extreme compression ratios, and oversized manifests.
-5. Decompresses each member incrementally, counting actual emitted bytes rather than trusting central-directory lengths; checks actual compression ratios, CRCs and declared-size mismatches before publishing the archive.
-6. Publishes the ZIP and writes a sibling **DataForge-....zip.sha256** sidecar.
-7. Recomputes and verifies the checksum, then removes archives older than the configured retention window.
+3. Runs SQLite `PRAGMA quick_check` in read-only mode against every staged `.sqlite`, `.sqlite3`, or `.db` file. Any database error blocks publication.
+4. Creates the manifest and compresses the staged copy.
+5. Rejects unsafe ZIP paths, symbolic links, duplicate/case-colliding entries, excessive archive expansion, extreme compression ratios, and oversized manifests.
+6. Decompresses each member incrementally, counting actual emitted bytes rather than trusting central-directory lengths; checks actual compression ratios, CRCs and declared-size mismatches before publishing the archive.
+7. Publishes the ZIP and writes a sibling **DataForge-....zip.sha256** sidecar.
+8. Recomputes and verifies the checksum, then removes archives older than the configured retention window.
 
 The archive is removed if verification or sidecar publication fails. Retention runs only after the new backup has passed verification.
 
