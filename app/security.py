@@ -234,7 +234,7 @@ def init_security(app: Any) -> None:
             # Public means no login prompt, not a shared workspace. A random
             # identity is stored in Flask's signed, secure session cookie and
             # every repository request is scoped to that visitor's owner ID.
-            if request.path.startswith("/api/"):
+            if request.path.startswith("/api/") or request.method not in _CSRF_SAFE_METHODS:
                 try:
                     check_public_api_rate_limit(
                         current_app.config["DATABASE_PATH"],
@@ -245,8 +245,8 @@ def init_security(app: Any) -> None:
                     )
                 except PublicApiRateLimitError:
                     response = jsonify({
-                        "error": "public_api_rate_limited",
-                        "message": "This network has exceeded the public API request budget. Retry shortly.",
+                        "error": "public_request_rate_limited",
+                        "message": "This network has exceeded the public request budget. Retry shortly.",
                     })
                     response.headers["Retry-After"] = "60"
                     return response, 429
