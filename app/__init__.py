@@ -63,6 +63,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
     app.config.setdefault("MAX_DATASETS_PER_GUEST", 10)
     app.config.setdefault("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
     app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
+    app.config.setdefault("GUEST_RETENTION_DAYS", 30)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
 
@@ -165,6 +166,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
         "MAX_DATASETS_PER_GUEST",
         "MAX_STORAGE_BYTES_PER_GUEST",
         "MAX_ANALYSIS_RUNS_PER_GUEST",
+        "GUEST_RETENTION_DAYS",
     ):
         if int(app.config.get(limit_name, 0)) <= 0:
             raise RuntimeError(f"{limit_name} must be a positive integer.")
