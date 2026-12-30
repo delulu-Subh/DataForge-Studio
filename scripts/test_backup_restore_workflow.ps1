@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "..\ops\backup_integrity.ps1")
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $backupScript = Join-Path $projectRoot "ops\backup_dataforge.ps1"
