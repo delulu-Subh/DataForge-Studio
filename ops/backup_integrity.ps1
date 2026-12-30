@@ -123,6 +123,15 @@ function Assert-DataForgeBackupArchive {
             if ($expandedBytes -gt $MaximumExpandedBytes) {
                 throw "Backup archive expands beyond the $MaximumExpandedBytes-byte safety limit."
             }
+            if ([long]$entry.Length -gt 0) {
+                $ratio = [double]$entry.Length / [Math]::Max(1.0, [double]$entry.CompressedLength)
+                if ($ratio -gt 1000.0) {
+                    throw "Backup archive contains a member with an unsafe compression ratio: $($record.Path)"
+                }
+            }
+            if ($record.Path -ieq "backup-manifest.json" -and [long]$entry.Length -gt 1048576) {
+                throw "Backup manifest exceeds the 1 MiB safety limit."
+            }
 
             # Read every member to EOF before a backup is published or restored.
             # This detects truncated/invalid compressed streams before extraction.
