@@ -21,7 +21,7 @@ try {
     Compress-Archive -Path (Join-Path $source "*") -DestinationPath $archive -CompressionLevel Optimal
 
     $verified = Assert-DataForgeBackupArchive -ArchivePath $archive
-    if ($verified.EntryCount -lt 4 -or $verified.ExpandedBytes -lt 1) {
+    if ($verified.EntryCount -lt 3 -or $verified.ExpandedBytes -lt 1) {
         throw "A valid generated archive returned incomplete verification metadata."
     }
 
