@@ -548,10 +548,24 @@ def export_dataset_view(dataset_id):
 
 @api.delete("/datasets/<dataset_id>")
 def delete_dataset(dataset_id):
-    dataset=repo().get_dataset(dataset_id)
-    if not dataset: return jsonify({"error":"dataset_not_found"}),404
-    linked_runs=repo().list_runs(dataset_id=dataset_id, limit=100000)
-    if not repo().delete_dataset(dataset_id): return jsonify({"error":"delete_failed"}),409
+    repository = repo()
+    dataset = repository.get_dataset(dataset_id)
+    if not dataset:
+        return jsonify({"error": "dataset_not_found"}), 404
+
+    cancellation = repository.cancel_active_jobs_for_dataset(dataset_id)
+    running_cancelling = cancellation["running_cancelling"]
+    if running_cancelling:
+        return jsonify({
+            "error": "dataset_jobs_cancelling",
+            "message": "Active analysis jobs were asked to stop. Retry dataset deletion after they reach a terminal state.",
+            "queued_jobs_cancelled": len(cancellation["queued_cancelled"]),
+            "running_jobs_cancelling": len(running_cancelling),
+        }), 409
+
+    linked_runs = repository.list_runs(dataset_id=dataset_id, limit=100000)
+    if not repository.delete_dataset(dataset_id):
+        return jsonify({"error": "delete_failed"}), 409
     (Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"]).unlink(missing_ok=True)
     for run in linked_runs:
         run_id=run["id"]
