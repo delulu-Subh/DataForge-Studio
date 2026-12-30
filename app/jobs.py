@@ -194,6 +194,20 @@ class JobManager:
                     source_path,
                     dataset["extension"],
                     max_rows=current_app.config["MAX_ROWS"],
+                    max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                    max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                    max_file_bytes=current_app.config.get(
+                        "MAX_CONTENT_LENGTH", 250 * 1024 * 1024
+                    ),
+                    max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                    max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                    max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES", 10_000),
+                    max_expanded_bytes=current_app.config.get(
+                        "MAX_EXPANDED_BYTES", 268_435_456
+                    ),
+                    max_compression_ratio=current_app.config.get(
+                        "MAX_COMPRESSION_RATIO", 1_000
+                    ),
                 )
                 self._check_job_control(repo, job_id)
                 repo.update_job(job_id, progress=25, stage="profiling_and_analysis")
