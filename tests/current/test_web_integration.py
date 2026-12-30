@@ -393,6 +393,7 @@ def test_csv_streamed_export_with_no_filter_matches_returns_header_only(
     web_app, monkeypatch
 ):
     import csv
+    from urllib.parse import urlencode
 
     client = web_app.test_client()
     dataset = upload_sales(client)
