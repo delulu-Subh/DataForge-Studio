@@ -690,6 +690,74 @@ def dataset_records(dataset_id):
 def export_dataset_view(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
+
+    if dataset["extension"].lower() in {"csv", "tsv", "txt"}:
+        query = request.args.get("q", "").strip()[:250]
+        try:
+            requested_filters = json.loads(request.args.get("filters", "[]"))
+        except json.JSONDecodeError:
+            return jsonify({"error":"invalid_filters","message":"filters must be a JSON array."}),400
+        if not isinstance(requested_filters, list) or len(requested_filters) > 20:
+            return jsonify({"error":"invalid_filters","message":"Provide no more than 20 filters."}),400
+        sort_by = request.args.get("sort_by")
+        if not query and not requested_filters and not sort_by:
+            schema_columns = [
+                str(column.get("name"))
+                for column in dataset["profile"].get("columns", [])
+                if column.get("name") is not None
+            ]
+            raw_columns = request.args.get("columns")
+            if raw_columns:
+                try:
+                    columns = json.loads(raw_columns)
+                except json.JSONDecodeError:
+                    return jsonify({"error":"invalid_columns","message":"columns must be a JSON array."}),400
+            else:
+                columns = schema_columns
+            if (
+                not isinstance(columns, list)
+                or not columns
+                or any(column not in schema_columns for column in columns)
+            ):
+                return jsonify({"error":"invalid_columns","message":"Select one or more valid dataset columns."}),400
+
+            try:
+                chunks = iter_csv_chunks(
+                    Path(current_app.config["UPLOAD_FOLDER"]) / dataset["stored_name"],
+                    dataset["extension"],
+                    max_rows=current_app.config["MAX_ROWS"],
+                    max_columns=current_app.config.get("MAX_COLUMNS", 500),
+                    max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+                    max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH", 250 * 1024 * 1024),
+                    max_field_chars=current_app.config.get("MAX_FIELD_CHARS", 1_048_576),
+                    max_record_bytes=current_app.config.get("MAX_RECORD_BYTES", 8_388_608),
+                )
+            except DatasetReadError as exc:
+                return jsonify({"error":"export_failed","message":str(exc)}),422
+
+            from .exports import iter_frame_csv
+
+            def stream_export():
+                first_chunk = True
+                for chunk in chunks:
+                    selected = chunk[columns]
+                    yield from iter_frame_csv(
+                        selected,
+                        include_bom=first_chunk,
+                        include_header=first_chunk,
+                    )
+                    first_chunk = False
+
+            return Response(
+                stream_export(),
+                mimetype="text/csv",
+                headers={
+                    "Content-Disposition": (
+                        f"attachment; filename={dataset['id'][:8]}-dataforge-export.csv"
+                    )
+                },
+            )
+
     try:
         frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000),max_file_bytes=current_app.config.get("MAX_CONTENT_LENGTH",250*1024*1024),max_field_chars=current_app.config.get("MAX_FIELD_CHARS",1_048_576),max_record_bytes=current_app.config.get("MAX_RECORD_BYTES",8_388_608),max_archive_entries=current_app.config.get("MAX_ARCHIVE_ENTRIES",10_000),max_expanded_bytes=current_app.config.get("MAX_EXPANDED_BYTES",268_435_456),max_compression_ratio=current_app.config.get("MAX_COMPRESSION_RATIO",1_000))
         query=request.args.get("q","").strip()[:250]
