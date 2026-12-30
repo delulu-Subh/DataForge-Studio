@@ -254,13 +254,10 @@ def _stream_zip_member_actual_bytes(
                             "Workbook archive DEFLATE stream could not make progress."
                         )
 
-            if decompressor is not None:
-                output = decompressor.flush(
-                    max(1, remaining_expanded_bytes - member_bytes + 1)
-                )
-                accept_output(output)
-                if not decompressor.eof or decompressor.unused_data:
-                    raise DatasetReadError("Workbook archive contains an incomplete DEFLATE stream.")
+            if decompressor is not None and (
+                not decompressor.eof or decompressor.unused_data
+            ):
+                raise DatasetReadError("Workbook archive contains an incomplete DEFLATE stream.")
 
             if member_bytes != int(entry.file_size):
                 raise DatasetReadError(
