@@ -166,6 +166,7 @@ def _validate_runtime_configuration(app: Flask) -> None:
         "PUBLIC_API_REQUESTS_PER_MINUTE",
         "MAX_DATASETS_PER_GUEST",
         "MAX_STORAGE_BYTES_PER_GUEST",
+        "MAX_TOTAL_STORAGE_BYTES",
         "MAX_ANALYSIS_RUNS_PER_GUEST",
         "GUEST_RETENTION_DAYS",
     ):
