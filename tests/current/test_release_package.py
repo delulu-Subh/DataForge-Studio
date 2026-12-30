@@ -20,6 +20,7 @@ def test_release_allowlist_keeps_active_code_and_excludes_runtime_and_legacy():
     assert "docs/BACKUP_RESTORE.md" in relative
     assert "ops/backup_integrity.ps1" in relative
     assert "scripts/test_backup_integrity.ps1" in relative
+    assert "scripts/test_backup_restore_workflow.ps1" in relative
     assert "scripts/expire_guest_workspaces.py" in relative
     assert "tests/current/test_security_controls.py" in relative
     assert "scripts/build_release.py" in relative
@@ -62,6 +63,7 @@ def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths
         "DATAFORGE/docs/RENDER_DEPLOYMENT.md",
         "DATAFORGE/scripts/update_release_manifest.py",
         "DATAFORGE/scripts/test_backup_integrity.ps1",
+        "DATAFORGE/scripts/test_backup_restore_workflow.ps1",
         "DATAFORGE/scripts/expire_guest_workspaces.py",
         "DATAFORGE/ops/backup_integrity.ps1",
         "DATAFORGE/docs/DATASET_PARSER_LIMITS.md",
