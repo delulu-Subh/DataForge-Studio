@@ -76,6 +76,12 @@
     </aside>
 
     <div class="main-area">
+      {% if config.get('VOLATILE_STORAGE_WARNING', False) %}
+      <aside class="deployment-storage-warning" role="note" aria-label="Temporary demo storage warning">
+        <strong>Temporary demo hosting — data is not persistent</strong>
+        <p>Uploaded datasets, workspace records, analyses and reports are stored on temporary hosting storage. They may be erased when the service restarts, redeploys or spins down after inactivity. Export anything you need immediately. Do not upload confidential or irreplaceable data.</p>
+      </aside>
+      {% endif %}
       <header class="topbar" aria-label="Workspace actions">
         <div class="topbar-context">
           <span class="eyebrow">DATA ANALYSIS WORKSPACE</span>
