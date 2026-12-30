@@ -132,7 +132,7 @@ try {
             Move-Item -LiteralPath $currentInstance -Destination $oldInstance
             $instanceMoved = $true
         }
-        if (Test-Path -LiteralPath $restoredReports -PathType Container -and
+        if ((Test-Path -LiteralPath $restoredReports -PathType Container) -and
             (Test-Path -LiteralPath $currentReports -PathType Container)) {
             Move-Item -LiteralPath $currentReports -Destination $oldReports
             $reportsMoved = $true
