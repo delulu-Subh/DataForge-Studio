@@ -2599,6 +2599,12 @@ def iter_columnar_frames(
     cell_limit = _check_limit(max_total_cells, "total-cell")
     file_limit = _check_limit(max_file_bytes, "file-size")
     expanded_limit = _check_limit(max_expanded_bytes, "expanded-size")
+    scan_batch_size = batch_size
+    if row_limit is not None:
+        scan_batch_size = min(scan_batch_size, row_limit + 1)
+    if cell_limit is not None:
+        rows_by_cells = max(1, cell_limit // max(1, len(columns)))
+        scan_batch_size = min(scan_batch_size, rows_by_cells + 1)
     source = Path(path)
     try:
         before = source.stat()
@@ -2651,7 +2657,7 @@ def iter_columnar_frames(
                 raise DatasetPageUnsupported(
                     "The Parquet schema differs from the upload-time dataset profile."
                 )
-            batches = parquet_file.iter_batches(batch_size=batch_size)
+            batches = parquet_file.iter_batches(batch_size=scan_batch_size)
         else:
             import pyarrow.dataset as ds
             try:
@@ -2670,7 +2676,7 @@ def iter_columnar_frames(
                 raise DatasetPageUnsupported(
                     "The Arrow IPC schema differs from the upload-time dataset profile."
                 )
-            scanner = arrow_dataset.scanner(batch_size=batch_size)
+            scanner = arrow_dataset.scanner(batch_size=scan_batch_size)
             batches = scanner.to_batches()
     except (DatasetReadError, DatasetPageUnsupported):
         raise
