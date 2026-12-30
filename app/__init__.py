@@ -59,6 +59,10 @@ def _validate_runtime_configuration(app: Flask) -> None:
     app.config.setdefault("MAX_COLUMNS", 500)
     app.config.setdefault("MAX_TOTAL_CELLS", 5_000_000)
     app.config.setdefault("PUBLIC_GUEST_CREATIONS_PER_HOUR", 30)
+    app.config.setdefault("PUBLIC_API_REQUESTS_PER_MINUTE", 240)
+    app.config.setdefault("MAX_DATASETS_PER_GUEST", 10)
+    app.config.setdefault("MAX_STORAGE_BYTES_PER_GUEST", 100 * 1024 * 1024)
+    app.config.setdefault("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
     environment = str(app.config.get("ENVIRONMENT", "development")).strip().lower()
     app.config["ENVIRONMENT"] = environment
 
@@ -155,8 +159,15 @@ def _validate_runtime_configuration(app: Flask) -> None:
     if int(app.config.get("MAX_TOTAL_CELLS", 0)) <= 0:
         raise RuntimeError("MAX_TOTAL_CELLS must be a positive integer.")
 
-    if int(app.config.get("PUBLIC_GUEST_CREATIONS_PER_HOUR", 0)) <= 0:
-        raise RuntimeError("PUBLIC_GUEST_CREATIONS_PER_HOUR must be a positive integer.")
+    for limit_name in (
+        "PUBLIC_GUEST_CREATIONS_PER_HOUR",
+        "PUBLIC_API_REQUESTS_PER_MINUTE",
+        "MAX_DATASETS_PER_GUEST",
+        "MAX_STORAGE_BYTES_PER_GUEST",
+        "MAX_ANALYSIS_RUNS_PER_GUEST",
+    ):
+        if int(app.config.get(limit_name, 0)) <= 0:
+            raise RuntimeError(f"{limit_name} must be a positive integer.")
 
     if int(app.config.get("JOB_WORKERS", 0)) <= 0:
         raise RuntimeError("JOB_WORKERS must be a positive integer.")
