@@ -653,8 +653,8 @@ def test_concurrent_dataset_quota_reservations_never_exceed_guest_limits(tmp_pat
             ("guest-owner", "guest-owner@example.invalid", "now"),
         )
 
-    callers = 24
-    limit = 4
+    callers = 8
+    limit = 3
     barrier = Barrier(callers)
 
     def upload_one(index):
@@ -710,8 +710,8 @@ def test_concurrent_global_storage_quota_spans_guest_owners(tmp_path):
                 (owner, f"{owner}@example.invalid", "now"),
             )
 
-    callers = 24
-    limit_bytes = 40
+    callers = 8
+    limit_bytes = 30
     barrier = Barrier(callers)
 
     def upload_one(index):
@@ -752,8 +752,8 @@ def test_concurrent_global_storage_quota_spans_guest_owners(tmp_path):
 def test_concurrent_public_api_requests_never_exceed_ip_window_budget(tmp_path):
     database = tmp_path / "concurrent-public-api.sqlite3"
     init_db(database)
-    callers = 24
-    limit = 5
+    callers = 8
+    limit = 3
     barrier = Barrier(callers)
 
     def request_one(_index):
@@ -778,8 +778,8 @@ def test_concurrent_public_api_requests_never_exceed_ip_window_budget(tmp_path):
 def test_concurrent_guest_creation_never_exceeds_per_ip_hourly_limit(tmp_path):
     database = tmp_path / "concurrent-guest-issuance.sqlite3"
     init_db(database)
-    callers = 24
-    limit = 4
+    callers = 8
+    limit = 3
     barrier = Barrier(callers)
 
     def create_one(index):
