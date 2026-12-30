@@ -24,7 +24,12 @@ from flask import (
     url_for,
 )
 
-from .database import (\n    PublicGuestRateLimitError,\n    connect,\n    get_user_by_id,\n    ensure_public_guest,\n)
+from .database import (
+    PublicGuestRateLimitError,
+    connect,
+    get_user_by_id,
+    ensure_public_guest,
+)
 
 
 _CSRF_SESSION_KEY = "_dataforge_csrf_token"
