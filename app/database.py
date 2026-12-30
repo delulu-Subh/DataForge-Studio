@@ -1,7 +1,7 @@
 import hashlib
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SCHEMA = """
@@ -159,7 +159,7 @@ def ensure_public_guest(path, guest_user_id, remote_addr=None, max_per_hour=30):
     ip_hash = hashlib.sha256(str(remote_addr or "unknown").encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
     now_text = now.isoformat()
-    cutoff_text = (now - __import__("datetime").timedelta(hours=1)).isoformat()
+    cutoff_text = (now - timedelta(hours=1)).isoformat()
 
     with connect(path) as conn:
         conn.execute("BEGIN IMMEDIATE")
