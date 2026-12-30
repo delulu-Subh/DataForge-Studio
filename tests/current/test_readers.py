@@ -551,3 +551,33 @@ def test_xlsx_actual_decompressed_size_is_bounded_before_openpyxl(tmp_path):
             max_expanded_bytes=1024,
             max_compression_ratio=10_000,
         )
+
+
+
+def test_xlsx_preflight_catches_understated_central_directory_expansion(tmp_path):
+    import struct
+    import zipfile
+    from app.data.readers import _preflight_zip_container, DatasetReadError
+
+    path = tmp_path / "understated-size.xlsx"
+    payload = b"X" * (2 * 1024 * 1024)
+    with zipfile.ZipFile(
+        path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as archive:
+        archive.writestr("xl/worksheets/sheet1.xml", payload)
+
+    raw = bytearray(path.read_bytes())
+    central_header = raw.rfind(b"PK\x01\x02")
+    assert central_header >= 0
+    # Understate only the central-directory uncompressed-size field while
+    # preserving the actual local header and DEFLATE stream.
+    struct.pack_into("<I", raw, central_header + 24, 1)
+    path.write_bytes(raw)
+
+    with pytest.raises(DatasetReadError, match="decompressed-byte safety limit"):
+        _preflight_zip_container(
+            path,
+            max_archive_entries=100,
+            max_expanded_bytes=1024,
+            max_compression_ratio=100_000,
+        )
