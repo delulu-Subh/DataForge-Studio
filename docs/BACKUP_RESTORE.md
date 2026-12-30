@@ -26,7 +26,7 @@ The script:
 2. Copies **instance/** and **reports/** into a staging directory.
 3. Creates the manifest and compresses the staged copy.
 4. Rejects unsafe ZIP paths, symbolic links, duplicate/case-colliding entries, excessive archive expansion, extreme compression ratios, and oversized manifests.
-5. Reads every compressed member to completion before publishing the archive.
+5. Decompresses each member incrementally, counting actual emitted bytes and actual compression ratios, and rejects length mismatches before publishing the archive.
 6. Publishes the ZIP and writes a sibling **DataForge-....zip.sha256** sidecar.
 7. Recomputes and verifies the checksum, then removes archives older than the configured retention window.
 
@@ -40,7 +40,7 @@ Stop DataForge and review the archive path and checksum sidecar. Then run:
 .\ops\restore_dataforge.ps1 -ArchivePath "E:\DataForgeBackups\DataForge-20261230-120000.zip" -ProjectRoot (Get-Location).Path -SafetyBackupDirectory "E:\DataForgeBackups" -RequireChecksum -ConfirmApplicationStopped -ConfirmRestore
 ~~~
 
-Restore verifies the source ZIP's SHA-256 sidecar and the exact staged snapshot, validates every entry and reads every compressed member before extraction. **-RequireChecksum** rejects older archives without a sidecar. Without that switch, legacy archives can still be restored, but a warning is emitted and ZIP structure/manifest/path validation still applies.
+Restore verifies the source ZIP's SHA-256 sidecar and the exact staged snapshot, validates every entry and incrementally counts actual decompressed bytes and compression ratios for every member before extraction. **-RequireChecksum** rejects older archives without a sidecar. Without that switch, legacy archives can still be restored, but a warning is emitted and ZIP structure/manifest/path validation still applies.
 
 Before modifying live data, restore makes a separate safety ZIP containing the current **instance/** and **reports/**, verifies every member, and writes its own checksum sidecar. It then swaps the incoming directories using same-volume renames. If either installation move fails, it attempts to put both previous directories back. Previous directories are retained under **instance.pre-restore-*** and **reports.pre-restore-*** after a successful restore.
 
