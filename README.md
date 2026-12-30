@@ -49,6 +49,8 @@ See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific b
 
 For bounded local load checks, use [Parser Load Benchmark](docs/PARSER_LOAD_BENCHMARK.md) for concurrent parser reads and [Upload API Benchmark](docs/UPLOAD_API_BENCHMARK.md) for isolated concurrent multipart POSTs through the real Flask upload route. Neither sends traffic to a deployed service.
 
+For deterministic bounded input-mutation regression, see [Parser Fuzzing](docs/PARSER_FUZZING.md). This is not a replacement for coverage-guided fuzzing or independent security testing.
+
 ## Backup and restore
 
 Windows operator scripts create verified ZIP snapshots of the SQLite/filesystem state, write SHA-256 sidecars, apply local retention, and validate archives before restore. Restore creates a verified pre-restore safety archive and rolls back both instance and reports directories if installation fails. See [Backup and Restore](docs/BACKUP_RESTORE.md). These scripts do not schedule backups or provide off-site storage.
