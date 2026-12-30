@@ -26,6 +26,7 @@ def test_release_allowlist_keeps_active_code_and_excludes_runtime_and_legacy():
     assert "scripts/benchmark_upload_api.py" in relative
     assert "scripts/fuzz_dataset_readers.py" in relative
     assert "docs/PARSER_LOAD_BENCHMARK.md" in relative
+    assert "docs/EXPLORER_SORT_BENCHMARK.md" in relative
     assert "docs/UPLOAD_API_BENCHMARK.md" in relative
     assert "docs/PARSER_FUZZING.md" in relative
     assert "ops/backup_integrity.ps1" in relative
@@ -87,6 +88,7 @@ def test_release_archive_name_validator_rejects_path_traversal_and_runtime_paths
         "DATAFORGE/scripts/benchmark_upload_api.py",
         "DATAFORGE/scripts/fuzz_dataset_readers.py",
         "DATAFORGE/docs/PARSER_LOAD_BENCHMARK.md",
+        "DATAFORGE/docs/EXPLORER_SORT_BENCHMARK.md",
         "DATAFORGE/docs/UPLOAD_API_BENCHMARK.md",
         "DATAFORGE/docs/PARSER_FUZZING.md",
     ]
