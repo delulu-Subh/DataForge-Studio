@@ -1811,6 +1811,13 @@ def dataset_records(dataset_id):
                     "limit": limit,
                 })
 
+        elif sort_by:
+            sorted_response = _excel_sorted_records_response(
+                dataset, dataset["extension"].lower(), query, requested_filters
+            )
+            if sorted_response is not None:
+                return sorted_response
+
     if dataset["extension"].lower() == "json":
         query = request.args.get("q", "").strip()[:250]
         try:
