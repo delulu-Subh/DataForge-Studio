@@ -92,7 +92,7 @@ def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_
     def mutate_after_index_pass(frame):
         nonlocal calls
         calls += 1
-        if calls == 1:
+        if calls == 2:
             # Keep the row count and file length unchanged while altering a sort key.
             path.write_text("customer,amount\nA,9\nB,1\nC,3\n", encoding="utf-8")
         return frame

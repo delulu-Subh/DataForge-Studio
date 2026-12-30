@@ -749,6 +749,10 @@ def read_csv_sorted_page(
                 connection.close()
 
             if not selected_sequences:
+                if original_source_signature != source_signature():
+                    raise DatasetReadError(
+                        "Dataset contents changed while the sorted page was being prepared."
+                    )
                 return pd.DataFrame(columns=schema_columns), total_rows
 
             sequence_to_page = {
@@ -779,6 +783,11 @@ def read_csv_sorted_page(
                             [sequence - chunk_start]
                         ].copy()
                 observed_rows = chunk_end
+
+            if original_source_signature != source_signature():
+                raise DatasetReadError(
+                    "Dataset contents changed while the sorted page was being prepared."
+                )
 
             if observed_rows != total_rows or any(part is None for part in page_parts):
                 raise DatasetReadError(
