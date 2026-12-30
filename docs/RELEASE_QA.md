@@ -276,3 +276,16 @@ The restore script accepts SHA-256 sidecars automatically and supports the Requi
 PowerShell regression script scripts/test_backup_integrity.ps1 exercises successful ZIP/member validation, checksum creation, digest mismatch rejection, modified archive rejection and traversal rejection. scripts/run_qa_windows.ps1 now parses every PowerShell file under ops/ and scripts/, runs the existing restore path validator, and runs the new backup-integrity regression script before pytest.
 
 The backup workflow remains an operator-run Windows process. It does not create a Task Scheduler job, upload to off-site storage, encrypt archives, or provide tamper resistance if both archive and checksum are replaced. Store the ZIP and sidecar on a separate access-controlled encrypted destination. A completed production restore drill is still required; the presence of these scripts is not evidence of an accepted RPO/RTO or off-site disaster-recovery capability.
+
+
+## Read-only operational maintenance diagnostics — Phase 3D
+
+The scripts/dataforge_maintenance_report.py command produces a read-only JSON or console report for the single-instance SQLite/filesystem deployment. It opens SQLite in URI mode=ro, enables PRAGMA query_only, and does not call init_db, change job state, expire guests, or delete files.
+
+The report includes SQLite PRAGMA quick_check, database bytes, queued/running job counts and ages, failed/timed-out jobs in the last 24 hours, filesystem cleanup backlog and prior failure attempts, oldest cleanup age and per-root counts, anonymous workspaces past the configured retention period, file/byte counts for the storage root and configured subdirectories, and disk total/free/used percentage.
+
+The optional --check mode returns exit code 1 when a configurable threshold is exceeded; exit code 2 indicates collection failure. Defaults: 100 pending cleanup entries, zero cleanup entries with prior failures, oldest cleanup age 24 hours, 25 queued jobs, oldest queued age 1 hour, oldest running age 2 hours, 10 failed/timed-out jobs in 24 hours, and 90% disk use. Thresholds can be set on the command line. The report does not transmit alerts or schedule itself.
+
+The maintenance report and guide are included in the source-release allowlist and required-file audit. Unit tests use a temporary SQLite database to verify the queue/job/retention counts, storage footprint, threshold alerts, and unchanged database size/cleanup rows after collection.
+
+The maintenance check must execute in the web service's persistent-storage context. It does not configure a separate Render cron service: an independent ephemeral service must not be assumed to share the web service's mounted disk or SQLite database. Scheduling and external alert delivery remain operator responsibilities.
