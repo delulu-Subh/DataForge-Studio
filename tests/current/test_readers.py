@@ -684,6 +684,9 @@ def test_parquet_page_enforces_metadata_limits_before_batch_reads(tmp_path, monk
         metadata = FakeMetadata()
         schema_arrow = types.SimpleNamespace(num_fields=3)
 
+        def __init__(self, source):
+            self.source = source
+
         def iter_batches(self, batch_size):
             observed["batches"] += 1
             yield None

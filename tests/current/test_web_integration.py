@@ -582,10 +582,13 @@ def test_parquet_preview_and_unfiltered_records_use_bounded_page_reader(
 
     def bounded_page_reader(path, **kwargs):
         observed.append((path, kwargs))
-        return pd.DataFrame({
-            "OrderID": [1003, 1004],
-            "Region": ["East", "South"],
-        }), int(uploaded["row_count"])
+        values = {
+            column["name"]: [None, None]
+            for column in uploaded["profile"]["columns"]
+        }
+        values["OrderID"] = [1003, 1004]
+        values["Region"] = ["East", "South"]
+        return pd.DataFrame(values), int(uploaded["row_count"])
 
     def full_dataframe_reader_must_not_run(*args, **kwargs):
         raise AssertionError("Parquet preview and plain records pagination must use bounded batches.")
