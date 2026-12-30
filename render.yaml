@@ -3,7 +3,7 @@
 # Do not use it for important, confidential, or production customer data.
 services:
   - type: web
-    name: dataforge-studio
+    name: Dataforge-Studio
     runtime: python
     region: singapore
     plan: free
