@@ -126,7 +126,7 @@ def _preflight_csv(
                                 raise DatasetReadError(
                                     f"Dataset exceeds the configured limit of {max_columns:,} columns."
                                 )
-                            cells += len(row)
+                            cells += len(header)
                             if max_total_cells is not None and cells > max_total_cells:
                                 raise DatasetReadError(
                                     f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
@@ -471,6 +471,10 @@ class _JSONStreamReader:
                     f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
                 )
             records.append(record)
+            if max_total_cells is not None and len(records) * len(seen_columns) > max_total_cells:
+                raise DatasetReadError(
+                    f"Dataset exceeds the configured limit of {max_total_cells:,} cells."
+                )
             if len(records) > max_rows:
                 raise DatasetReadError(
                     f"Dataset exceeds the configured limit of {max_rows:,} rows."
@@ -506,7 +510,7 @@ class _JSONStreamReader:
                 raise DatasetReadError("Invalid JSON object: property names must be strings.")
             self.consume(":")
             if key == "data" and self.peek() == "[":
-                records = self.read_array(max_rows)
+                records = self.read_array(max_rows, max_columns, max_total_cells)
             else:
                 # Metadata and non-row properties are decoded one value at a
                 # time. The potentially large record array is always bounded.
@@ -727,8 +731,12 @@ def _read_ipc(
     try:
         # The dataset scanner re-chunks IPC record batches before conversion.
         dataset = ds.dataset(str(path), format="ipc")
-        schema_columns = int(dataset.schema.num_fields)
-        if max_columns is not None and schema_columns > max_columns:
+        schema_columns = getattr(dataset.schema, "num_fields", None)
+        if (
+            max_columns is not None
+            and schema_columns is not None
+            and int(schema_columns) > max_columns
+        ):
             raise DatasetReadError(
                 f"Dataset exceeds the configured limit of {max_columns:,} columns."
             )
@@ -747,8 +755,12 @@ def _read_ipc(
     with path.open("rb") as source:
         try:
             reader = ipc.open_file(source)
-            schema_columns = int(reader.schema.num_fields)
-            if max_columns is not None and schema_columns > max_columns:
+            schema_columns = getattr(reader.schema, "num_fields", None)
+            if (
+                max_columns is not None
+                and schema_columns is not None
+                and int(schema_columns) > max_columns
+            ):
                 raise DatasetReadError(
                     f"Dataset exceeds the configured limit of {max_columns:,} columns."
                 )
@@ -771,8 +783,12 @@ def _read_ipc(
                     "The Arrow file is not a valid IPC file or stream."
                 ) from exc
 
-            schema_columns = int(reader.schema.num_fields)
-            if max_columns is not None and schema_columns > max_columns:
+            schema_columns = getattr(reader.schema, "num_fields", None)
+            if (
+                max_columns is not None
+                and schema_columns is not None
+                and int(schema_columns) > max_columns
+            ):
                 raise DatasetReadError(
                     f"Dataset exceeds the configured limit of {max_columns:,} columns."
                 )
@@ -801,18 +817,11 @@ def _read_feather(
     except DatasetReadError as ipc_error:
         if "requires the optional pyarrow package" in str(ipc_error):
             raise
-        if max_rows is None:
-            try:
-                return pd.read_feather(path)
-            except Exception as exc:
-                raise DatasetReadError(f"Unable to read Feather file: {exc}") from exc
-
-        # Feather V1 does not expose a portable streaming API across supported
-        # PyArrow versions. Refuse a full-table load when a row cap is active.
+        # Feather V1 has no portable bounded reader across supported PyArrow
+        # versions. Fail closed instead of loading the complete table.
         raise DatasetReadError(
             "This Feather file does not support bounded Arrow IPC reads. "
-            "Convert it to Feather V2 or Parquet before uploading so DataForge "
-            "can enforce its row limit without loading the entire file."
+            "Convert it to Feather V2 or Parquet before uploading."
         ) from ipc_error
 
 def _read_arrow(
