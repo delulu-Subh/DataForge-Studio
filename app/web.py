@@ -1888,6 +1888,13 @@ def dataset_records(dataset_id):
                     "limit": limit,
                 })
 
+        elif sort_by:
+            sorted_response = _columnar_sorted_records_response(
+                dataset, dataset["extension"].lower(), query, requested_filters
+            )
+            if sorted_response is not None:
+                return sorted_response
+
     if dataset["extension"].lower() == "parquet":
         query = request.args.get("q", "").strip()[:250]
         try:
@@ -2004,6 +2011,13 @@ def dataset_records(dataset_id):
                     "offset": offset,
                     "limit": limit,
                 })
+
+        elif sort_by:
+            sorted_response = _columnar_sorted_records_response(
+                dataset, "parquet", query, requested_filters
+            )
+            if sorted_response is not None:
+                return sorted_response
 
     if dataset["extension"].lower() in {"json", "jsonl", "ndjson"}:
         query = request.args.get("q", "").strip()[:250]
