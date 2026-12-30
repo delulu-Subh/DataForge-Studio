@@ -312,3 +312,10 @@ The existing Render Blueprint now enables the guest-retention worker in the exis
 The worker is disabled by default outside that Blueprint and is fail-closed: application startup only accepts it in production public mode with persistent storage required and DEBUG disabled. Keep Gunicorn at one worker while it is enabled. The first sweep is delayed so startup/readiness are not blocked. Sweep errors are logged and the timer continues to the next interval; queue failures remain durable for retry and are visible through the read-only maintenance report.
 
 Tests cover the default-off state, production/persistent-storage configuration gates, timer start/stop, retry after a callback exception, an actual stale anonymous workspace deleted through the in-process worker, and the existing file cleanup path. The operator CLI remains available for other deployment topologies.
+
+
+## Bounded CSV parser load benchmark
+
+Added \`scripts/benchmark_csv_parser.py\` and documented its safety bounds and interpretation in \`docs/PARSER_LOAD_BENCHMARK.md\`. It generates a deterministic local CSV fixture (or accepts a local CSV), warms the bounded reader, measures sequential parsing and performs concurrent reads of the same immutable fixture. Output includes median/p95 latency, tasks and MiB throughput, plus Python allocation peaks.
+
+The Windows QA workflow runs a small 10,000-row, eight-column sample with two concurrent parser workers. This validates the benchmark command and exercises concurrent parser reads on Windows. The benchmark is deliberately parser-only: it does not make HTTP requests or claim production upload/Flask/SQLite capacity.
