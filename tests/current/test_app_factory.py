@@ -13,6 +13,8 @@ def test_application_uses_config(isolated_app_factory):
 
     assert app.config["APP_NAME"] == "DataForge Studio"
     assert app.config["MAX_CONTENT_LENGTH"] == 250 * 1024 * 1024
+    assert app.config["MAINTENANCE_WORKER_ENABLED"] is False
+    assert "dataforge_guest_retention_worker" not in app.extensions
 
 
 def test_health_endpoint_returns_success(isolated_app_factory):
@@ -177,3 +179,32 @@ def test_required_persistent_storage_rejects_folder_outside_volume(
             storage_root,
             UPLOAD_FOLDER=str(tmp_path / "ephemeral-uploads"),
         ))
+
+
+
+def test_maintenance_worker_is_rejected_outside_production(isolated_app_factory):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="only be enabled in production"):
+        isolated_app_factory({"MAINTENANCE_WORKER_ENABLED": True})
+
+
+def test_maintenance_worker_requires_public_persistent_production_config(
+    isolated_app_factory,
+):
+    import pytest
+
+    with pytest.raises(RuntimeError, match="requires persistent storage"):
+        isolated_app_factory({
+            "ENVIRONMENT": "production",
+            "SECRET_KEY": "a" * 48,
+            "SESSION_COOKIE_SECURE": True,
+            "DEBUG": False,
+            "ACCESS_MODE": "public",
+            "TRUSTED_PROXY_COUNT": 1,
+            "USE_PROXY_FIX": True,
+            "PROXY_TRUSTED_BY_WAITRESS": False,
+            "CSRF_ENABLED": True,
+            "MAINTENANCE_WORKER_ENABLED": True,
+            "REQUIRE_PERSISTENT_STORAGE": False,
+        })
