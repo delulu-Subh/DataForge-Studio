@@ -92,3 +92,11 @@ def test_csv_chunk_iterator_preflights_before_yielding_any_chunk(tmp_path, monke
             max_field_chars=100,
             max_record_bytes=1_000,
         )
+
+
+def test_serialize_csv_row_matches_single_row_streamed_export():
+    from app.exports import serialize_csv_row
+
+    frame = pd.DataFrame([["=SUM(A1:A2)", "line one\nline two", 3.5]], columns=["formula", "notes", "amount"])
+    expected = b"".join(iter_frame_csv(frame, include_bom=False, include_header=False))
+    assert serialize_csv_row(frame.iloc[0].tolist()) == expected

@@ -800,6 +800,224 @@ def read_csv_sorted_page(
         raise DatasetReadError(f"Unable to build a bounded sorted CSV page: {exc}") from exc
 
 
+def iter_csv_sorted_export(
+    path: str | Path,
+    extension: str,
+    *,
+    sort_by: str,
+    ascending: bool,
+    columns: list[str],
+    dtype_map: dict[str, str] | None,
+    reader_options: dict[str, Any],
+    transform=None,
+    temp_dir: str | Path | None = None,
+    flush_bytes: int = 65_536,
+):
+    """Stream a globally sorted CSV export using an on-disk SQLite spool.
+
+    The selected, filtered CSV rows are serialized into SQLite while their
+    typed sort keys and source ordinals are indexed. Only one Pandas chunk and
+    a bounded output buffer are retained in Python memory. The temporary
+    database is removed when the response iterator is exhausted or closed.
+    """
+    if not isinstance(sort_by, str) or not sort_by:
+        raise DatasetSortUnsupported("A named sort column is required.")
+    if not isinstance(ascending, bool):
+        raise DatasetSortUnsupported("Sort direction must be explicit.")
+    if not isinstance(columns, list) or not columns or any(
+        not isinstance(column, str) or not column for column in columns
+    ):
+        raise DatasetReadError("At least one valid export column is required.")
+    if isinstance(flush_bytes, bool) or int(flush_bytes) < 1:
+        raise DatasetReadError("CSV export flush size must be a positive integer.")
+
+    dtype = str((dtype_map or {}).get(sort_by, ""))
+    boolean_dtypes = {"bool", "boolean"}
+    integer_dtypes = {
+        "int8", "int16", "int32", "int64",
+        "Int8", "Int16", "Int32", "Int64",
+        "uint8", "uint16", "uint32",
+        "UInt8", "UInt16", "UInt32",
+    }
+    real_dtypes = {
+        "float16", "float32", "float64",
+        "Float32", "Float64",
+    }
+    if dtype in boolean_dtypes:
+        sort_kind, sort_column = "boolean", "sort_integer"
+    elif dtype in integer_dtypes:
+        sort_kind, sort_column = "integer", "sort_integer"
+    elif dtype in real_dtypes:
+        sort_kind, sort_column = "real", "sort_real"
+    else:
+        raise DatasetSortUnsupported(
+            "Streamed global CSV exports require an explicitly typed numeric or boolean sort column."
+        )
+
+    source = Path(path)
+
+    def source_signature() -> tuple[int, int, int, int, int]:
+        try:
+            metadata = source.stat()
+        except OSError as exc:
+            raise DatasetReadError(
+                "CSV source became unavailable during sorted export."
+            ) from exc
+        return (
+            int(metadata.st_dev),
+            int(metadata.st_ino),
+            int(metadata.st_size),
+            int(metadata.st_mtime_ns),
+            int(metadata.st_ctime_ns),
+        )
+
+    def generate():
+        from .exports import iter_frame_csv, serialize_csv_row
+
+        original_signature = source_signature()
+        directory = Path(temp_dir) if temp_dir is not None else None
+        if directory is not None:
+            directory.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(
+            prefix="dataforge-sort-export-",
+            dir=str(directory) if directory is not None else None,
+        ) as workspace:
+            connection = sqlite3.connect(str(Path(workspace) / "sorted-export.sqlite3"))
+            try:
+                connection.execute("PRAGMA journal_mode=OFF")
+                connection.execute("PRAGMA synchronous=OFF")
+                connection.execute("PRAGMA temp_store=FILE")
+                connection.execute("PRAGMA cache_size=-8192")
+                connection.execute(
+                    """
+                    CREATE TABLE sorted_rows (
+                        seq INTEGER PRIMARY KEY,
+                        is_null INTEGER NOT NULL,
+                        sort_integer INTEGER,
+                        sort_real REAL,
+                        csv_row BLOB NOT NULL
+                    )
+                    """
+                )
+
+                chunks = iter_csv_chunks(
+                    source,
+                    extension,
+                    dtype_map=dtype_map,
+                    **reader_options,
+                )
+                sequence = 0
+                batch: list[tuple[int, int, int | None, float | None, bytes]] = []
+                batch_bytes = 0
+                for chunk in chunks:
+                    missing = [column for column in columns if column not in chunk.columns]
+                    if sort_by not in chunk.columns or missing:
+                        raise DatasetSortUnsupported(
+                            "The requested sort/export columns are unavailable in the normalized CSV schema."
+                        )
+                    selected = transform(chunk) if transform is not None else chunk
+                    if not isinstance(selected, pd.DataFrame):
+                        raise DatasetReadError("CSV sort filter did not return a DataFrame.")
+                    if selected.empty:
+                        continue
+
+                    sort_values = selected[sort_by].array
+                    output_rows = selected[columns].itertuples(index=False, name=None)
+                    for value, output_row in zip(sort_values, output_rows):
+                        is_null = bool(pd.isna(value))
+                        integer_value = None
+                        real_value = None
+                        if not is_null:
+                            if sort_kind == "boolean":
+                                if not pd.api.types.is_bool(value):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared boolean dtype."
+                                    )
+                                integer_value = int(value)
+                            elif sort_kind == "integer":
+                                if not isinstance(value, numbers.Integral):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared integer dtype."
+                                    )
+                                integer_value = int(value)
+                                if not -(2**63) <= integer_value < 2**63:
+                                    raise DatasetSortUnsupported(
+                                        "Unsigned integer values exceed SQLite's signed 64-bit sort-key range."
+                                    )
+                            else:
+                                if not isinstance(value, numbers.Real):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains values incompatible with its declared floating-point dtype."
+                                    )
+                                real_value = float(value)
+
+                        csv_row = serialize_csv_row(output_row)
+                        batch.append(
+                            (sequence, int(is_null), integer_value, real_value, csv_row)
+                        )
+                        sequence += 1
+                        batch_bytes += len(csv_row) + 64
+                        if batch_bytes >= 1_048_576:
+                            connection.executemany(
+                                """
+                                INSERT INTO sorted_rows
+                                    (seq, is_null, sort_integer, sort_real, csv_row)
+                                VALUES (?, ?, ?, ?, ?)
+                                """,
+                                batch,
+                            )
+                            batch.clear()
+                            batch_bytes = 0
+
+                if batch:
+                    connection.executemany(
+                        """
+                        INSERT INTO sorted_rows
+                            (seq, is_null, sort_integer, sort_real, csv_row)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        batch,
+                    )
+                    batch.clear()
+
+                if original_signature != source_signature():
+                    raise DatasetReadError(
+                        "Dataset contents changed while the sorted export was being prepared."
+                    )
+
+                direction = "ASC" if ascending else "DESC"
+                connection.execute(
+                    f"CREATE INDEX sorted_rows_order ON sorted_rows "
+                    f"(is_null ASC, {sort_column} {direction}, seq ASC)"
+                )
+
+                yield from iter_frame_csv(
+                    pd.DataFrame(columns=columns),
+                    include_bom=True,
+                    include_header=True,
+                )
+                cursor = connection.execute(
+                    f"""
+                    SELECT csv_row
+                    FROM sorted_rows
+                    ORDER BY is_null ASC, {sort_column} {direction}, seq ASC
+                    """
+                )
+                output_buffer = bytearray()
+                for (csv_row,) in cursor:
+                    output_buffer.extend(csv_row)
+                    if len(output_buffer) >= int(flush_bytes):
+                        yield bytes(output_buffer)
+                        output_buffer.clear()
+                if output_buffer:
+                    yield bytes(output_buffer)
+            finally:
+                connection.close()
+
+    return generate()
+
+
 def read_csv_page(
     path: str | Path,
     extension: str,

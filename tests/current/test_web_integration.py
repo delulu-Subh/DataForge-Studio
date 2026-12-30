@@ -503,3 +503,30 @@ def test_csv_data_explorer_numeric_sort_uses_disk_backed_page_reader(
     assert [row["customer"] for row in descending.get_json()["rows"]] == [
         "A", "C", "B"
     ]
+
+
+
+def test_csv_data_explorer_numeric_sorted_export_streams_without_full_dataframe(
+    web_app, monkeypatch
+):
+    import csv
+
+    client = web_app.test_client()
+    dataset = upload_sales(client)
+    dataset_id = dataset["id"]
+
+    def full_dataframe_reader_must_not_run(*args, **kwargs):
+        raise AssertionError("Numeric sorted CSV export must use the disk-backed path.")
+
+    monkeypatch.setattr("app.web.read_dataset", full_dataframe_reader_must_not_run)
+    response = client.get(
+        f"/api/v1/datasets/{dataset_id}/export?sort_by=Amount&sort_dir=asc"
+    )
+    assert response.status_code == 200
+    table = list(csv.reader(io.StringIO(response.data.decode("utf-8-sig"))))
+    assert table[0] == [
+        column["name"] for column in dataset["profile"]["columns"]
+    ]
+    amounts = [float(row[table[0].index("Amount")]) for row in table[1:]]
+    assert amounts == sorted(amounts)
+    assert len(table) == dataset["row_count"] + 1

@@ -30,6 +30,13 @@ def _csv_safe(value):
     return text
 
 
+def serialize_csv_row(values) -> bytes:
+    """Serialize one CSV data row with the same formula-safety policy as exports."""
+    output = io.StringIO(newline="")
+    csv.writer(output).writerow([_csv_safe(value) for value in values])
+    return output.getvalue().encode("utf-8")
+
+
 def export_excel(result, report, path):
     wb = Workbook()
     ws = wb.active

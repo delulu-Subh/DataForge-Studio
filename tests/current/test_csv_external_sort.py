@@ -110,3 +110,98 @@ def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_
             transform=mutate_after_index_pass,
             temp_dir=tmp_path,
         )
+
+
+def test_disk_backed_sorted_export_matches_pandas_sorted_csv_with_filters(tmp_path):
+    import io
+    import csv
+    from app.data.readers import iter_csv_sorted_export, read_dataset
+    from app.exports import iter_frame_csv
+
+    path = tmp_path / "sorted-export.csv"
+    path.write_text(
+        'customer,amount,notes,formula\n'
+        'A,2,"line one\\nline two",=1+1\n'
+        'B,1,plain,normal\n'
+        'C,2,"contains,comma",@SUM(A1:A2)\n'
+        'D,,missing,+1\n',
+        encoding="utf-8",
+    )
+    options = reader_options()
+    dtypes = {
+        "customer": "object",
+        "amount": "Int64",
+        "notes": "object",
+        "formula": "object",
+    }
+    columns = ["customer", "amount", "formula"]
+    streamed = b"".join(
+        iter_csv_sorted_export(
+            path,
+            "csv",
+            sort_by="amount",
+            ascending=True,
+            columns=columns,
+            dtype_map=dtypes,
+            reader_options=options,
+            transform=lambda frame: frame.loc[frame["customer"] != "B"],
+            temp_dir=tmp_path,
+        )
+    )
+
+    baseline = read_dataset(path, max_rows=100, dtype_map=dtypes)
+    baseline = baseline.loc[baseline["customer"] != "B"]
+    baseline = baseline.sort_values(
+        "amount", ascending=True, na_position="last", kind="mergesort"
+    )[columns]
+    expected = b"".join(iter_frame_csv(baseline))
+    assert streamed == expected
+
+    parsed = list(csv.reader(io.StringIO(streamed.decode("utf-8-sig"))))
+    assert [row[0] for row in parsed[1:]] == ["A", "C", "D"]
+    assert parsed[1][2] == "'=1+1"
+    assert parsed[2][2] == "'@SUM(A1:A2)"
+
+
+def test_disk_backed_sorted_export_supports_descending_and_header_only(tmp_path):
+    import pandas as pd
+    from app.data.readers import iter_csv_sorted_export, DatasetSortUnsupported
+
+    path = tmp_path / "descending-export.csv"
+    path.write_text("name,amount\nA,2.5\nB,1.0\nC,3.0\n", encoding="utf-8")
+    options = reader_options() | {"max_rows": 100}
+    output = b"".join(
+        iter_csv_sorted_export(
+            path,
+            "csv",
+            sort_by="amount",
+            ascending=False,
+            columns=["name", "amount"],
+            dtype_map={"name": "object", "amount": "float64"},
+            reader_options=options,
+            transform=lambda frame: frame.loc[frame["amount"] > 10],
+            temp_dir=tmp_path,
+        )
+    )
+    assert output.startswith(b"\\xef\\xbb\\xbfname,amount\\r\\n")
+    assert output.count(b"\\r\\n") == 1
+
+
+def test_disk_backed_sorted_export_declines_object_sort_columns(tmp_path):
+    from app.data.readers import iter_csv_sorted_export, DatasetSortUnsupported
+
+    path = tmp_path / "object-sort-export.csv"
+    path.write_text("name,amount\nbeta,2\nalpha,1\n", encoding="utf-8")
+    with pytest.raises(DatasetSortUnsupported, match="numeric or boolean"):
+        b"".join(
+            iter_csv_sorted_export(
+                path,
+                "csv",
+                sort_by="name",
+                ascending=True,
+                columns=["name", "amount"],
+                dtype_map={"name": "object", "amount": "int64"},
+                reader_options=reader_options(),
+                temp_dir=tmp_path,
+            )
+        )
