@@ -332,6 +332,8 @@ def read_dataset(
     extension: str | None = None,
     max_rows: int | None = None,
     delimiter: str | None = None,
+    max_columns: int | None = 500,
+    max_total_cells: int | None = 5_000_000,
 ) -> pd.DataFrame:
     path = Path(path)
     ext = (extension or path.suffix.lstrip(".")).lower()
@@ -390,6 +392,14 @@ def read_dataset(
 
     if frame is None or len(frame.columns) == 0:
         raise DatasetReadError("The file does not contain a readable table.")
+    if max_columns is not None and len(frame.columns) > int(max_columns):
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {int(max_columns):,} columns."
+        )
+    if max_total_cells is not None and len(frame) * len(frame.columns) > int(max_total_cells):
+        raise DatasetReadError(
+            f"Dataset exceeds the configured limit of {int(max_total_cells):,} cells."
+        )
     if frame.empty:
         raise DatasetReadError("The dataset contains column headers but no data rows.")
     if max_rows is not None and len(frame) > max_rows:
