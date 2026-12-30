@@ -361,7 +361,13 @@ def _persist_uploaded_dataset(file):
     path = Path(current_app.config["UPLOAD_FOLDER"]) / stored_name
     file.save(path)
     try:
-        frame = read_dataset(path, extension, max_rows=current_app.config["MAX_ROWS"])
+        frame = read_dataset(
+            path,
+            extension,
+            max_rows=current_app.config["MAX_ROWS"],
+            max_columns=current_app.config.get("MAX_COLUMNS", 500),
+            max_total_cells=current_app.config.get("MAX_TOTAL_CELLS", 5_000_000),
+        )
         profile = build_profile(frame)
     except (DatasetReadError, ValueError) as exc:
         path.unlink(missing_ok=True)
@@ -422,7 +428,7 @@ def dataset_preview(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"])
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
     except Exception as exc: return jsonify({"error":"read_failed","message":str(exc)}),422
     try: offset=max(0,int(request.args.get("offset",0)))
     except ValueError: offset=0
@@ -438,7 +444,7 @@ def dataset_records(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"])
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
         query=request.args.get("q","").strip()[:250]
         if query:
             mask=frame.astype("string").apply(lambda col: col.str.contains(query,case=False,na=False,regex=False)).any(axis=1)
@@ -481,7 +487,7 @@ def export_dataset_view(dataset_id):
     dataset=repo().get_dataset(dataset_id)
     if not dataset: return jsonify({"error":"dataset_not_found"}),404
     try:
-        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"])
+        frame=read_dataset(Path(current_app.config["UPLOAD_FOLDER"])/dataset["stored_name"],dataset["extension"],max_rows=current_app.config["MAX_ROWS"],max_columns=current_app.config.get("MAX_COLUMNS",500),max_total_cells=current_app.config.get("MAX_TOTAL_CELLS",5_000_000))
         query=request.args.get("q","").strip()[:250]
         if query:
             mask=frame.astype("string").apply(lambda col: col.str.contains(query,case=False,na=False,regex=False)).any(axis=1)
