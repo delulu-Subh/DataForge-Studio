@@ -155,6 +155,9 @@ function Assert-DataForgeBackupArchive {
             throw "Backup archive is missing backup-manifest.json."
         }
 
+        if ([long]$manifestRecord.Entry.Length -gt 1048576) {
+            throw "Backup manifest exceeds the 1 MiB safety limit."
+        }
         $manifestStream = $manifestRecord.Entry.Open()
         try {
             $reader = New-Object System.IO.StreamReader($manifestStream)
