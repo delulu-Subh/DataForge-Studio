@@ -46,12 +46,16 @@ Exit codes: 0 means the report completed and, when --check is enabled, no thresh
 
 ## Operating model
 
-This report is suitable for an operator-run check or an external monitoring process that can execute in the same persistent-volume context as the application. It does not schedule itself, contact an alerting service, or run a cleanup sweep. Use the existing guest retention command separately when a sweep is due:
+The Render Blueprint enables an in-process guest-retention worker inside its existing single Gunicorn web worker. It waits 300 seconds after process startup and then runs one bounded sweep every 86,400 seconds. The sweep uses the configured web-service SQLite database and mounted persistent disk; it is not a separate service or cron job.
+
+The worker is opt-in through `DATAFORGE_MAINTENANCE_WORKER_ENABLED`. It is only accepted for production public mode with persistent storage required and DEBUG disabled. The Blueprint keeps Gunicorn at one worker; preserve that topology while the in-process timer is enabled. The worker does not block readiness, and an exception is logged without terminating the web process. The next scheduled interval retries the sweep.
+
+For other deployments, keep the worker disabled and schedule the guest-retention CLI command from the same persistent-volume context:
 
 ~~~powershell
 python scripts/expire_guest_workspaces.py --days 30
 ~~~
 
-For Render, the report must run in the web service's persistent storage context. Do not provision a separate ephemeral cron service and assume it can see the web service's local SQLite database or mounted disk. The Blueprint deliberately remains single-instance because SQLite and local filesystem storage are not a multi-instance architecture.
+Do not provision a separate ephemeral Render cron service and assume it can see the web service's local SQLite database or mounted disk. The Blueprint deliberately remains single-instance because SQLite and local filesystem storage are not a multi-instance architecture.
 
-Storage-size scans traverse configured persistent directories; run at a cadence appropriate to the data volume. Do not expose the report output publicly because it includes deployment paths and operational state. The report contains no dataset rows, user emails, request bodies or client IP addresses.
+Storage-size scans traverse configured persistent directories; run them at a cadence appropriate to data volume. Do not expose report output publicly because it includes deployment paths and operational state. The report contains no dataset rows, user emails, request bodies or client IP addresses.
