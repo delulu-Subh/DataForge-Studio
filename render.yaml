@@ -87,6 +87,10 @@ services:
       - key: DATAFORGE_MAX_ANALYSIS_RUNS_PER_GUEST
         value: "30"
 
+      # Shared cap protects the report directory from guest-identity multiplication.
+      - key: DATAFORGE_MAX_TOTAL_ANALYSIS_RUNS
+        value: "250"
+
       - key: DATAFORGE_GUEST_RETENTION_DAYS
         value: "30"
 
