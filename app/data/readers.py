@@ -754,7 +754,7 @@ def read_csv_sorted_page(
                 for sequence, page_position in sequence_to_page.items():
                     if chunk_start <= sequence < chunk_end:
                         page_parts[page_position] = selected.iloc[
-                            [[sequence - chunk_start]]
+                            [sequence - chunk_start]
                         ].copy()
                 observed_rows = chunk_end
 
