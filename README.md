@@ -47,7 +47,7 @@ Upload parsing enforces configurable file-size, row, column, total-cell, field-s
 
 See [Dataset Parser Limits](docs/DATASET_PARSER_LIMITS.md) for format-specific behavior, defaults and operational caveats.
 
-For a bounded local CSV parser throughput check, use [Parser Load Benchmark](docs/PARSER_LOAD_BENCHMARK.md). It does not load-test a deployed web service.
+For bounded local load checks, use [Parser Load Benchmark](docs/PARSER_LOAD_BENCHMARK.md) for concurrent parser reads and [Upload API Benchmark](docs/UPLOAD_API_BENCHMARK.md) for isolated concurrent multipart POSTs through the real Flask upload route. Neither sends traffic to a deployed service.
 
 ## Backup and restore
 
