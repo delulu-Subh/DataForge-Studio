@@ -63,6 +63,9 @@ DOC_FILES = (
     "FEATURE_GUIDE.md",
     "RELEASE_QA.md",
     "PREMIUM_EXPERIENCE.md",
+    "ANONYMOUS_WORKSPACE_RETENTION.md",
+    "DATASET_PARSER_LIMITS.md",
+    "BACKUP_RESTORE.md",
     "REMEDIATION_SUMMARY.md",
     "TEST_REPORT.md",
     "UI_QA.md",
@@ -77,6 +80,8 @@ SCRIPT_FILES = (
     "run_security_audit.ps1",
     "visual_audit.py",
     "test_restore_archive_validation.ps1",
+    "test_backup_integrity.ps1",
+    "expire_guest_workspaces.py",
 )
 
 FORBIDDEN_ROOTS = {
@@ -202,6 +207,12 @@ def validate_archive_names(names: list[str]) -> None:
         f"{ARCHIVE_ROOT}/.github/workflows/ci.yml",
         f"{ARCHIVE_ROOT}/docs/RENDER_DEPLOYMENT.md",
         f"{ARCHIVE_ROOT}/scripts/update_release_manifest.py",
+        f"{ARCHIVE_ROOT}/scripts/test_backup_integrity.ps1",
+        f"{ARCHIVE_ROOT}/scripts/expire_guest_workspaces.py",
+        f"{ARCHIVE_ROOT}/ops/backup_integrity.ps1",
+        f"{ARCHIVE_ROOT}/docs/DATASET_PARSER_LIMITS.md",
+        f"{ARCHIVE_ROOT}/docs/ANONYMOUS_WORKSPACE_RETENTION.md",
+        f"{ARCHIVE_ROOT}/docs/BACKUP_RESTORE.md",
     }
     missing = sorted(required - set(names))
     if missing:
