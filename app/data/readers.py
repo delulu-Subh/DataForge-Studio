@@ -611,7 +611,15 @@ def read_csv_sorted_page(
     elif dtype in real_dtypes:
         sort_kind = "real"
         sort_column = "sort_real"
+        sort_dtype_map = dtype_map
+    elif dtype in {"object", "string"}:
+        sort_kind = "text"
+        sort_column = "sort_text"
+        sort_dtype_map = dict(dtype_map or {})
+        sort_dtype_map.pop(sort_by, None)
+        sort_dtype_map = sort_dtype_map or None
     else:
+        sort_dtype_map = dtype_map
         raise DatasetSortUnsupported(
             "Global CSV sorting is streamed only for explicitly typed numeric or boolean columns."
         )
@@ -659,7 +667,8 @@ def read_csv_sorted_page(
                         seq INTEGER PRIMARY KEY,
                         is_null INTEGER NOT NULL,
                         sort_integer INTEGER,
-                        sort_real REAL
+                        sort_real REAL,
+                        sort_text TEXT
                     )
                     """
                 )
@@ -667,7 +676,7 @@ def read_csv_sorted_page(
                 chunks = iter_csv_chunks(
                     source,
                     extension,
-                    dtype_map=dtype_map,
+                    dtype_map=sort_dtype_map,
                     **reader_options,
                 )
                 for chunk in chunks:
@@ -683,13 +692,20 @@ def read_csv_sorted_page(
                     if selected.empty:
                         continue
 
-                    batch: list[tuple[int, int, int | None, float | None]] = []
+                    batch: list[tuple[int, int, int | None, float | None, str | None]] = []
                     for value in selected[sort_by].array:
                         is_null = bool(pd.isna(value))
                         integer_value = None
                         real_value = None
+                        text_value = None
                         if not is_null:
-                            if sort_kind == "boolean":
+                            if sort_kind == "text":
+                                if not isinstance(value, str):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains non-string values; global mixed-type sorting uses the full-frame path."
+                                    )
+                                text_value = value
+                            elif sort_kind == "boolean":
                                 if not pd.api.types.is_bool(value):
                                     raise DatasetSortUnsupported(
                                         "The sort column contains values incompatible with its declared boolean dtype."
@@ -711,14 +727,14 @@ def read_csv_sorted_page(
                                         "The sort column contains values incompatible with its declared floating-point dtype."
                                     )
                                 real_value = float(value)
-                        batch.append((total_rows, int(is_null), integer_value, real_value))
+                        batch.append((total_rows, int(is_null), integer_value, real_value, text_value))
                         total_rows += 1
 
                     connection.executemany(
                         """
                         INSERT INTO sort_index
-                            (seq, is_null, sort_integer, sort_real)
-                        VALUES (?, ?, ?, ?)
+                            (seq, is_null, sort_integer, sort_real, sort_text)
+                        VALUES (?, ?, ?, ?, ?)
                         """,
                         batch,
                     )
@@ -768,7 +784,7 @@ def read_csv_sorted_page(
             chunks = iter_csv_chunks(
                 source,
                 extension,
-                dtype_map=dtype_map,
+                dtype_map=sort_dtype_map,
                 **reader_options,
             )
             for chunk in chunks:
@@ -851,7 +867,14 @@ def iter_csv_sorted_export(
         sort_kind, sort_column = "integer", "sort_integer"
     elif dtype in real_dtypes:
         sort_kind, sort_column = "real", "sort_real"
+        sort_dtype_map = dtype_map
+    elif dtype in {"object", "string"}:
+        sort_kind, sort_column = "text", "sort_text"
+        sort_dtype_map = dict(dtype_map or {})
+        sort_dtype_map.pop(sort_by, None)
+        sort_dtype_map = sort_dtype_map or None
     else:
+        sort_dtype_map = dtype_map
         raise DatasetSortUnsupported(
             "Streamed global CSV exports require an explicitly typed numeric or boolean sort column."
         )
@@ -898,6 +921,7 @@ def iter_csv_sorted_export(
                         is_null INTEGER NOT NULL,
                         sort_integer INTEGER,
                         sort_real REAL,
+                        sort_text TEXT,
                         csv_row BLOB NOT NULL
                     )
                     """
@@ -914,11 +938,11 @@ def iter_csv_sorted_export(
                 chunks = iter_csv_chunks(
                     source,
                     extension,
-                    dtype_map=dtype_map,
+                    dtype_map=sort_dtype_map,
                     **reader_options,
                 )
                 sequence = 0
-                batch: list[tuple[int, int, int | None, float | None, bytes]] = []
+                batch: list[tuple[int, int, int | None, float | None, str | None, bytes]] = []
                 batch_bytes = 0
                 for chunk in chunks:
                     missing = [column for column in columns if column not in chunk.columns]
@@ -938,8 +962,15 @@ def iter_csv_sorted_export(
                         is_null = bool(pd.isna(value))
                         integer_value = None
                         real_value = None
+                        text_value = None
                         if not is_null:
-                            if sort_kind == "boolean":
+                            if sort_kind == "text":
+                                if not isinstance(value, str):
+                                    raise DatasetSortUnsupported(
+                                        "The sort column contains non-string values; global mixed-type sorting uses the full-frame path."
+                                    )
+                                text_value = value
+                            elif sort_kind == "boolean":
                                 if not pd.api.types.is_bool(value):
                                     raise DatasetSortUnsupported(
                                         "The sort column contains values incompatible with its declared boolean dtype."
@@ -964,7 +995,7 @@ def iter_csv_sorted_export(
 
                         csv_row = serialize_csv_row(output_row)
                         batch.append(
-                            (sequence, int(is_null), integer_value, real_value, csv_row)
+                            (sequence, int(is_null), integer_value, real_value, text_value, csv_row)
                         )
                         sequence += 1
                         batch_bytes += len(csv_row) + 64
@@ -972,8 +1003,8 @@ def iter_csv_sorted_export(
                             connection.executemany(
                                 """
                                 INSERT INTO sorted_rows
-                                    (seq, is_null, sort_integer, sort_real, csv_row)
-                                VALUES (?, ?, ?, ?, ?)
+                                    (seq, is_null, sort_integer, sort_real, sort_text, csv_row)
+                                VALUES (?, ?, ?, ?, ?, ?)
                                 """,
                                 batch,
                             )
@@ -984,8 +1015,8 @@ def iter_csv_sorted_export(
                     connection.executemany(
                         """
                         INSERT INTO sorted_rows
-                            (seq, is_null, sort_integer, sort_real, csv_row)
-                        VALUES (?, ?, ?, ?, ?)
+                            (seq, is_null, sort_integer, sort_real, sort_text, csv_row)
+                        VALUES (?, ?, ?, ?, ?, ?)
                         """,
                         batch,
                     )

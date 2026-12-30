@@ -237,3 +237,71 @@ def test_disk_backed_sorted_export_enforces_temporary_database_limit(tmp_path):
                 max_spool_bytes=16 * 1024,
             )
         )
+
+
+def test_disk_backed_text_sort_is_stable_and_uses_unicode_binary_order(tmp_path):
+    path = tmp_path / "text-sort.csv"
+    path.write_text("label\\nbeta\\nalpha\\nä\\nalpha\\n", encoding="utf-8")
+    frame, total_rows = read_csv_sorted_page(
+        path,
+        "csv",
+        sort_by="label",
+        ascending=True,
+        offset=0,
+        limit=10,
+        dtype_map={"label": "object"},
+        reader_options=reader_options(),
+        temp_dir=tmp_path,
+    )
+    assert total_rows == 4
+    assert frame["label"].tolist() == ["alpha", "alpha", "beta", "ä"]
+
+
+def test_disk_backed_text_sort_declines_non_string_transform_values(tmp_path):
+    path = tmp_path / "mixed-object-sort.csv"
+    path.write_text("label\\nbeta\\nalpha\\n", encoding="utf-8")
+    with pytest.raises(DatasetSortUnsupported, match="non-string values"):
+        read_csv_sorted_page(
+            path,
+            "csv",
+            sort_by="label",
+            ascending=True,
+            offset=0,
+            limit=10,
+            dtype_map={"label": "object"},
+            reader_options=reader_options(),
+            transform=lambda frame: frame.assign(label=[1, "alpha"][:len(frame)]),
+            temp_dir=tmp_path,
+        )
+
+
+def test_disk_backed_text_sorted_export_preserves_stable_order_and_formula_safety(tmp_path):
+    from app.data.readers import iter_csv_sorted_export
+    from app.exports import iter_frame_csv
+
+    path = tmp_path / "text-sort-export.csv"
+    path.write_text(
+        "label,amount\\n"
+        "beta,2\\n"
+        "alpha,1\\n"
+        "@formula,3\\n"
+        "alpha,4\\n",
+        encoding="utf-8",
+    )
+    streamed = b"".join(
+        iter_csv_sorted_export(
+            path,
+            "csv",
+            sort_by="label",
+            ascending=True,
+            columns=["label", "amount"],
+            dtype_map={"label": "object", "amount": "int64"},
+            reader_options=reader_options(),
+            temp_dir=tmp_path,
+        )
+    )
+    baseline = pd.DataFrame({
+        "label": ["beta", "alpha", "@formula", "alpha"],
+        "amount": [2, 1, 3, 4],
+    }).sort_values("label", kind="mergesort")[["label", "amount"]]
+    assert streamed == b"".join(iter_frame_csv(baseline))
