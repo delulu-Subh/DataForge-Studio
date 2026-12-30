@@ -228,9 +228,14 @@ class Repository:
                     "SELECT COUNT(*) FROM analysis_runs WHERE owner_id=?",
                     (dataset_owner,),
                 ).fetchone()[0]
-                if int(run_count) >= run_limit:
+                reserved_count = conn.execute(
+                    """SELECT COUNT(*) FROM jobs
+                       WHERE owner_id=? AND status IN ('queued','running')""",
+                    (dataset_owner,),
+                ).fetchone()[0]
+                if int(run_count) + int(reserved_count) >= run_limit:
                     raise WorkspaceQuotaExceeded(
-                        f"This workspace is limited to {run_limit} saved analysis reports."
+                        f"This workspace is limited to {run_limit} saved or queued analysis reports."
                     )
 
             conn.execute(
