@@ -53,6 +53,25 @@ The ZIP is not encrypted by these scripts. Use an encrypted volume or encrypt th
 
 The scripts are PowerShell/Windows operator tools. They do not upload to off-site storage, create a Task Scheduler job, or verify remote retention. Copy the verified ZIP and its **.sha256** sidecar to a separate host or approved encrypted object-storage destination. Retain independent copies according to the organisation's recovery policy.
 
+
+## Copy a verified backup off-site
+
+Install rclone on the backup operator's machine and configure a named remote before running this step. The destination should use a provider-encrypted storage target or an rclone crypt remote. Keep the rclone configuration and its credentials outside the repository; do not commit them or expose them in logs.
+
+After creating a local backup, run:
+
+~~~powershell
+.\ops\copy_backup_offsite.ps1 -ArchivePath "E:\DataForgeBackups\DataForge-20261230-120000.zip" -RemotePath "encrypted-remote:dataforge/backups" -ConfirmRemoteEncryptionAtRest
+~~~
+
+The transfer script requires the matching local .sha256 sidecar, validates the local archive and checksum, uploads the ZIP and sidecar using rclone's immutable transfer option, then downloads both remote objects to a temporary verification directory. It verifies the downloaded sidecar against the downloaded ZIP and revalidates the ZIP manifest and members before reporting success. The temporary read-back files are removed afterwards.
+
+The immutable transfer option prevents this script from silently replacing an existing remote object with different content. The script does not issue remote delete, sync, purge or retention commands. A failed transfer can leave an orphan archive on the remote; inspect it before retrying. Remote lifecycle retention, versioning, object lock, access control and recovery credentials remain provider/operator responsibilities. Configure and test them independently.
+
+-ConfirmRemoteEncryptionAtRest is an operator assertion, not automatic detection. Use it only after confirming that the configured remote encrypts stored objects or is an rclone crypt remote. The script does not encrypt the local ZIP itself. Its read-back check proves that the remote bytes match the local checksum; it does not prove provider-side durability, immutability against privileged administrators, or a completed application restore.
+
+This is an operator-triggered transfer, not a scheduler. Run it after each verified local backup or invoke it from a separately managed backup schedule. Keep at least one independent copy outside the source host and test restores against a disposable deployment.
+
 ## Recovery acceptance
 
 Run a restore drill against a disposable copy of the project before relying on these backups. Confirm that the restored application starts, the SQLite database passes its integrity check, representative uploads and reports can be opened, and the operator can sign in. Record the achieved recovery time and data-loss window.
