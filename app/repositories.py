@@ -35,20 +35,26 @@ class Repository:
     def _owner_params(self):
         return (self.owner_id,) if self.owner_id is not None else ()
 
-    def create_dataset(self, record, *, max_datasets=None, max_storage_bytes=None):
+    def create_dataset(self, record, *, max_datasets=None, max_storage_bytes=None, max_total_storage_bytes=None):
         owner_id = self.owner_id or record.get("owner_id")
         if self.owner_id and record.get("owner_id") not in (None, self.owner_id):
             raise PermissionError("Dataset owner does not match the authenticated user.")
         with connect(self.database_path) as conn:
-            if max_datasets is not None or max_storage_bytes is not None:
-                if owner_id is None:
+            if (
+                max_datasets is not None
+                or max_storage_bytes is not None
+                or max_total_storage_bytes is not None
+            ):
+                if owner_id is None and (max_datasets is not None or max_storage_bytes is not None):
                     raise ValueError("Workspace quotas require an authenticated owner ID.")
                 conn.execute("BEGIN IMMEDIATE")
-                usage = conn.execute(
-                    "SELECT COUNT(*) AS dataset_count, COALESCE(SUM(file_size),0) AS storage_bytes "
-                    "FROM datasets WHERE owner_id=?",
-                    (owner_id,),
-                ).fetchone()
+                usage = None
+                if owner_id is not None:
+                    usage = conn.execute(
+                        "SELECT COUNT(*) AS dataset_count, COALESCE(SUM(file_size),0) AS storage_bytes "
+                        "FROM datasets WHERE owner_id=?",
+                        (owner_id,),
+                    ).fetchone()
                 if max_datasets is not None:
                     dataset_limit = int(max_datasets)
                     if dataset_limit < 1:
@@ -64,6 +70,17 @@ class Repository:
                     if int(usage["storage_bytes"]) + int(record["file_size"]) > storage_limit:
                         raise WorkspaceQuotaExceeded(
                             f"This workspace has reached its {storage_limit:,}-byte upload storage limit."
+                        )
+                if max_total_storage_bytes is not None:
+                    total_storage_limit = int(max_total_storage_bytes)
+                    if total_storage_limit < 1:
+                        raise ValueError("max_total_storage_bytes must be a positive integer.")
+                    total_usage = conn.execute(
+                        "SELECT COALESCE(SUM(file_size),0) FROM datasets"
+                    ).fetchone()[0]
+                    if int(total_usage) + int(record["file_size"]) > total_storage_limit:
+                        raise WorkspaceQuotaExceeded(
+                            f"DataForge has reached its service-wide {total_storage_limit:,}-byte upload storage limit."
                         )
             conn.execute(
                 """INSERT INTO datasets
