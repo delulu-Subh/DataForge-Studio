@@ -136,6 +136,12 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
         throw "The bounded parser benchmark failed."
     }
 
+    Write-Host "Running disk-backed Data Explorer sort benchmark..." -ForegroundColor Cyan
+    & $QaPython scripts/benchmark_explorer_sort.py --rows 25000 --columns 8 --page-size 100 --json
+    if ($LASTEXITCODE -ne 0) {
+        throw "The disk-backed Data Explorer sort benchmark failed."
+    }
+
     Write-Host "Running isolated concurrent multipart upload benchmark..." -ForegroundColor Cyan
     & $QaPython scripts/benchmark_upload_api.py --rows 1000 --columns 6 --concurrency 2 --iterations 1 --json
     if ($LASTEXITCODE -ne 0) {
