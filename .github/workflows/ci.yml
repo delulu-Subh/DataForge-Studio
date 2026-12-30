@@ -145,3 +145,19 @@ jobs:
           path: artifacts/ui-audit/
           if-no-files-found: warn
           retention-days: 14
+
+  live-smoke:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATAFORGE_BASE_URL: https://dataforge-studio-vr0x.onrender.com
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Exercise the deployed demo end to end
+        run: python scripts/live_smoke_test.py
