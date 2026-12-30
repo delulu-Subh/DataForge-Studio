@@ -131,7 +131,7 @@ for package in ("Flask", "pandas", "numpy", "scipy"):
     }
 
     Write-Host "Running bounded concurrent CSV parser benchmark..." -ForegroundColor Cyan
-    & $QaPython scripts/benchmark_upload_pipeline.py --rows 10000 --columns 8 --concurrency 2 --iterations 2 --json
+    & $QaPython scripts/benchmark_csv_parser.py --rows 10000 --columns 8 --concurrency 2 --iterations 2 --json
     if ($LASTEXITCODE -ne 0) {
         throw "The bounded parser benchmark failed."
     }
