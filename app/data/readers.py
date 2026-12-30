@@ -83,7 +83,7 @@ def _preflight_csv(
                     handle.seek(0)
                     try:
                         selected_delimiter = csv.Sniffer().sniff(
-                            sample, delimiters=",\\t;|"
+                            sample, delimiters=",\t;|"
                         ).delimiter
                     except csv.Error:
                         selected_delimiter = ","
@@ -161,7 +161,7 @@ def _preflight_zip_container(
                 )
             expanded_bytes = 0
             for entry in entries:
-                name = entry.filename.replace("\\\\", "/")
+                name = entry.filename.replace("\\", "/")
                 parts = Path(name).parts
                 if name.startswith("/") or any(part == ".." for part in parts):
                     raise DatasetReadError("Workbook archive contains an unsafe member path.")
@@ -372,10 +372,13 @@ class _JSONStreamReader:
     rather than falling back to an unbounded ``json.load``.
     """
 
-    def __init__(\n        self, path: Path, chunk_size: int = 65_536, max_record_chars: int = 8_388_608\n    ) -> None:
+    def __init__(
+        self, path: Path, chunk_size: int = 65_536, max_record_chars: int = 8_388_608
+    ) -> None:
         self._handle = path.open("r", encoding="utf-8-sig")
         self._decoder = json.JSONDecoder()
-        self._chunk_size = chunk_size\n        self._max_record_chars = int(max_record_chars)
+        self._chunk_size = chunk_size
+        self._max_record_chars = int(max_record_chars)
         self._buffer = ""
         self._position = 0
         self._eof = False
@@ -481,7 +484,9 @@ class _JSONStreamReader:
                 return records
             raise DatasetReadError("Invalid JSON array: expected ',' or ']' after a record.")
 
-    def read_records(\n        self, max_rows: int, max_columns: int | None, max_total_cells: int | None\n    ) -> list[Any]:
+    def read_records(
+        self, max_rows: int, max_columns: int | None, max_total_cells: int | None
+    ) -> list[Any]:
         first = self.peek()
         if first == "[":
             records = self.read_array(max_rows, max_columns, max_total_cells)
