@@ -2044,7 +2044,7 @@ select option { background: #151210; color: var(--fg); }
   border-left: 3px solid #e7bd64;
   border-radius: 5px;
   background: rgba(231,189,100,.09);
-  color: #f5e7c7;
+  color: #f5f4f7;
 }
 .deployment-storage-warning strong {
   display: block;
