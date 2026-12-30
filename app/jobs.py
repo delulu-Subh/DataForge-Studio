@@ -134,6 +134,10 @@ class JobManager:
                 self.app.config.get("MAX_ANALYSIS_RUNS_PER_GUEST", 30)
                 if public_quotas else None
             ),
+            max_total_analysis_runs=(
+                self.app.config.get("MAX_TOTAL_ANALYSIS_RUNS", 10_000)
+                if public_quotas else None
+            ),
         )
         try:
             self.executor.submit(self._execute_analysis, job_id, dataset_id, config)
