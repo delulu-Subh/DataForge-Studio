@@ -334,19 +334,27 @@ def export_result_csv(result, kind):
 
 
 
-def iter_frame_csv(frame, *, flush_bytes=65_536):
+def iter_frame_csv(
+    frame,
+    *,
+    flush_bytes=65_536,
+    include_bom=True,
+    include_header=True,
+):
     """Yield UTF-8-SIG CSV chunks without holding a second full export in memory."""
     if isinstance(flush_bytes, bool) or int(flush_bytes) < 1:
         raise ValueError("flush_bytes must be a positive integer.")
 
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    yield b"\xef\xbb\xbf"
+    if include_bom:
+        yield b"\xef\xbb\xbf"
 
-    writer.writerow([_csv_safe(column) for column in frame.columns])
-    yield output.getvalue().encode("utf-8")
-    output.seek(0)
-    output.truncate(0)
+    if include_header:
+        writer.writerow([_csv_safe(column) for column in frame.columns])
+        yield output.getvalue().encode("utf-8")
+        output.seek(0)
+        output.truncate(0)
 
     for row in frame.itertuples(index=False, name=None):
         writer.writerow([_csv_safe(value) for value in row])
