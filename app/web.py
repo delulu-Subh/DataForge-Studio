@@ -706,6 +706,85 @@ def _iter_dataset_columnar_sorted_export(
     return generate()
 
 
+def _bounded_frame_csv_response(dataset, frames, columns, query, requested_filters):
+    """Materialize filtered CSV output only on a capped temporary disk spool."""
+    from .exports import iter_frame_csv
+
+    temp_root = Path(current_app.config.get("TEMP_FOLDER", current_app.instance_path))
+    temp_root.mkdir(parents=True, exist_ok=True)
+    max_spool_bytes = int(current_app.config.get(
+        "MAX_SORTED_EXPORT_SPOOL_BYTES", 512 * 1024 * 1024
+    ))
+    if max_spool_bytes < 1:
+        raise DatasetReadError("The temporary export spool limit must be positive.")
+    temporary = tempfile.TemporaryDirectory(
+        prefix="dataforge-bounded-export-",
+        dir=str(temp_root),
+    )
+    spool_path = Path(temporary.name) / "export.csv"
+    header_written = False
+    try:
+        with spool_path.open("wb") as output:
+            for frame in frames:
+                filtered = _filter_explorer_chunk(frame, query, requested_filters)
+                if not isinstance(filtered, pd.DataFrame):
+                    raise DatasetReadError(
+                        "The bounded Data Explorer filter did not return a DataFrame."
+                    )
+                if filtered.empty:
+                    continue
+                for chunk in iter_frame_csv(
+                    filtered.reindex(columns=columns),
+                    include_bom=not header_written,
+                    include_header=not header_written,
+                ):
+                    output.write(chunk)
+                header_written = True
+                output.flush()
+                if spool_path.stat().st_size > max_spool_bytes:
+                    raise DatasetReadError(
+                        "The streamed export exceeded the configured "
+                        f"{max_spool_bytes:,}-byte temporary limit."
+                    )
+            if not header_written:
+                for chunk in iter_frame_csv(
+                    pd.DataFrame(columns=columns),
+                    include_bom=True,
+                    include_header=True,
+                ):
+                    output.write(chunk)
+                output.flush()
+                if spool_path.stat().st_size > max_spool_bytes:
+                    raise DatasetReadError(
+                        "The streamed export exceeded the configured "
+                        f"{max_spool_bytes:,}-byte temporary limit."
+                    )
+    except Exception:
+        temporary.cleanup()
+        raise
+
+    def stream_spooled_csv():
+        try:
+            with spool_path.open("rb") as source:
+                while True:
+                    chunk = source.read(65_536)
+                    if not chunk:
+                        break
+                    yield chunk
+        finally:
+            temporary.cleanup()
+
+    return Response(
+        stream_spooled_csv(),
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename={dataset['id'][:8]}-dataforge-export.csv"
+            )
+        },
+    )
+
+
 def _read_dataset_excel_sorted_page(
     dataset,
     *,
