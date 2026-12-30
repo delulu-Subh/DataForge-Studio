@@ -303,3 +303,12 @@ The PowerShell backup verifier similarly counts actual emitted member bytes whil
 The backup operator now runs SQLite PRAGMA quick_check in read-only mode against every staged .sqlite, .sqlite3 and .db file before creating the ZIP. A corrupt or unreadable database stops publication; no new archive/checksum is published. The backup manifest records whether SQLite integrity was checked and the number of discovered database files.
 
 The Windows end-to-end recovery test creates a sample SQLite database, verifies that a deliberately corrupt database prevents backup publication, changes the live database after taking a good backup, restores, and verifies the original database content. The same test checks the upload/report filesystem roots, pre-restore safety archive and checksum, and corrupt-archive rejection.
+
+
+## In-process guest-retention scheduling — Phase 3D completion
+
+The existing Render Blueprint now enables the guest-retention worker in the existing single Gunicorn web worker. The worker waits 300 seconds after startup and then executes one bounded sweep every 86,400 seconds. Each pass examines up to 100 inactive anonymous workspaces and retries up to 1,000 pending filesystem-cleanup entries. It uses the same configured SQLite database and persistent disk as the web application; no separate ephemeral Render cron service is created.
+
+The worker is disabled by default outside that Blueprint and is fail-closed: application startup only accepts it in production public mode with persistent storage required and DEBUG disabled. Keep Gunicorn at one worker while it is enabled. The first sweep is delayed so startup/readiness are not blocked. Sweep errors are logged and the timer continues to the next interval; queue failures remain durable for retry and are visible through the read-only maintenance report.
+
+Tests cover the default-off state, production/persistent-storage configuration gates, timer start/stop, retry after a callback exception, an actual stale anonymous workspace deleted through the in-process worker, and the existing file cleanup path. The operator CLI remains available for other deployment topologies.
