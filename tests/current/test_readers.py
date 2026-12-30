@@ -464,3 +464,51 @@ def test_csv_page_reader_returns_empty_page_with_schema_past_end(tmp_path):
     assert total_rows == 1
     assert frame.empty
     assert list(frame.columns) == ["a", "b"]
+
+
+def test_csv_chunked_header_mangling_matches_pandas_when_names_collide(tmp_path):
+    from app.data.readers import read_csv_page
+
+    path = tmp_path / "colliding-header.csv"
+    path.write_text("a,a,a.1\n1,2,3\n", encoding="utf-8")
+    frame, total_rows = read_csv_page(
+        path,
+        "csv",
+        offset=0,
+        limit=5,
+        max_rows=10,
+        max_columns=3,
+        max_total_cells=30,
+        max_file_bytes=1_000,
+        max_field_chars=100,
+        max_record_bytes=1_000,
+    )
+    assert total_rows == 1
+    assert list(frame.columns) == ["a", "a.2", "a.1"]
+
+
+def test_csv_chunked_page_preserves_global_object_dtype_for_mixed_column(tmp_path):
+    from app.data.readers import read_csv_page
+
+    path = tmp_path / "mixed-values.csv"
+    path.write_text("mixed,amount\n1,10\n2,20\ntext,30\n", encoding="utf-8")
+    full = read_dataset(path, max_rows=10)
+    assert str(full["mixed"].dtype) == "object"
+
+    page, _ = read_csv_page(
+        path,
+        "csv",
+        offset=0,
+        limit=2,
+        max_rows=10,
+        max_columns=2,
+        max_total_cells=20,
+        max_file_bytes=1_000,
+        max_field_chars=100,
+        max_record_bytes=1_000,
+        dtype_map={"mixed": "object", "amount": "int64"},
+    )
+    assert page["mixed"].tolist() == full.iloc[:2]["mixed"].tolist()
+    assert [type(value) for value in page["mixed"]] == [
+        type(value) for value in full.iloc[:2]["mixed"]
+    ]
