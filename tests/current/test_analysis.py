@@ -99,11 +99,11 @@ def test_correlation_is_calculated_from_source_values(sales_frame, sales_profile
     assert pair["column_a"] == "Amount"
     assert pair["column_b"] == "Profit"
     assert pair["pearson_r"] == pytest.approx(1.0)
-    assert pair["pearson_p"] is None
-    assert pair["pearson_p_bh_adjusted"] is None
+    assert pair["pearson_p"] is not None
+    assert pair["pearson_p_bh_adjusted"] is not None
     assert pair["spearman_p"] is None
     assert pair["spearman_p_bh_adjusted"] is None
-    assert pair["inference_status"] == "descriptive_only_p_values_suppressed"
+    assert pair["inference_status"] == "pearson_available_spearman_suppressed"
     assert pair["sample_size"] == 10
     adjustment = result["statistics"]["correlations"]["adjustment"]
     assert adjustment["method"] == "Benjamini-Hochberg"
