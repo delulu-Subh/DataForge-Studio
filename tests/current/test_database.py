@@ -4,7 +4,12 @@ import warnings
 
 import pytest
 
-from app.database import (\n    PublicGuestRateLimitError,\n    ensure_public_guest,\n    init_db,\n    mark_interrupted_jobs,\n)
+from app.database import (
+    PublicGuestRateLimitError,
+    ensure_public_guest,
+    init_db,
+    mark_interrupted_jobs,
+)
 from app.repositories import Repository
 
 
