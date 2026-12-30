@@ -209,7 +209,7 @@ class Repository:
                 return None
             return {"deleted_analysis_runs": len(run_ids), "cleanup_items": len(cleanup_items)}
 
-    def create_job(self, job, *, max_active_jobs=None, max_analysis_runs=None):
+    def create_job(self, job, *, max_active_jobs=None, max_analysis_runs=None, max_total_analysis_runs=None):
         with connect(self.database_path) as conn:
             dataset = conn.execute(
                 "SELECT owner_id FROM datasets WHERE id=?",
@@ -221,7 +221,11 @@ class Repository:
             if self.owner_id is not None and dataset_owner != self.owner_id:
                 raise PermissionError("Dataset is not owned by the authenticated user.")
 
-            if max_active_jobs is not None or max_analysis_runs is not None:
+            if (
+                max_active_jobs is not None
+                or max_analysis_runs is not None
+                or max_total_analysis_runs is not None
+            ):
                 conn.execute("BEGIN IMMEDIATE")
 
             if max_active_jobs is not None:
@@ -253,6 +257,21 @@ class Repository:
                 if int(run_count) + int(reserved_count) >= run_limit:
                     raise WorkspaceQuotaExceeded(
                         f"This workspace is limited to {run_limit} saved or queued analysis reports."
+                    )
+            
+            if max_total_analysis_runs is not None:
+                total_run_limit = int(max_total_analysis_runs)
+                if total_run_limit < 1:
+                    raise ValueError("max_total_analysis_runs must be a positive integer.")
+                total_run_count = conn.execute(
+                    "SELECT COUNT(*) FROM analysis_runs"
+                ).fetchone()[0]
+                total_reserved_count = conn.execute(
+                    "SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')"
+                ).fetchone()[0]
+                if int(total_run_count) + int(total_reserved_count) >= total_run_limit:
+                    raise WorkspaceQuotaExceeded(
+                        f"DataForge has reached its service-wide limit of {total_run_limit} saved or queued analysis reports."
                     )
 
             conn.execute(
