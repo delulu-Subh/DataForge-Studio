@@ -115,13 +115,13 @@ def test_disk_backed_sort_rejects_source_change_between_index_and_page_pass(tmp_
 def test_disk_backed_sorted_export_matches_pandas_sorted_csv_with_filters(tmp_path):
     import io
     import csv
-    from app.data.readers import iter_csv_sorted_export, read_dataset
+    from app.data.readers import iter_csv_sorted_export
     from app.exports import iter_frame_csv
 
     path = tmp_path / "sorted-export.csv"
     path.write_text(
         'customer,amount,notes,formula\n'
-        'A,2,"line one\\nline two",=1+1\n'
+        'A,2,"line one\nline two",=1+1\n'
         'B,1,plain,normal\n'
         'C,2,"contains,comma",@SUM(A1:A2)\n'
         'D,,missing,+1\n',
@@ -149,7 +149,7 @@ def test_disk_backed_sorted_export_matches_pandas_sorted_csv_with_filters(tmp_pa
         )
     )
 
-    baseline = read_dataset(path, max_rows=100, dtype_map=dtypes)
+    baseline = pd.read_csv(path, dtype=dtypes, low_memory=False)
     baseline = baseline.loc[baseline["customer"] != "B"]
     baseline = baseline.sort_values(
         "amount", ascending=True, na_position="last", kind="mergesort"
@@ -164,8 +164,7 @@ def test_disk_backed_sorted_export_matches_pandas_sorted_csv_with_filters(tmp_pa
 
 
 def test_disk_backed_sorted_export_supports_descending_and_header_only(tmp_path):
-    import pandas as pd
-    from app.data.readers import iter_csv_sorted_export, DatasetSortUnsupported
+    from app.data.readers import iter_csv_sorted_export
 
     path = tmp_path / "descending-export.csv"
     path.write_text("name,amount\nA,2.5\nB,1.0\nC,3.0\n", encoding="utf-8")
@@ -183,8 +182,8 @@ def test_disk_backed_sorted_export_supports_descending_and_header_only(tmp_path)
             temp_dir=tmp_path,
         )
     )
-    assert output.startswith(b"\\xef\\xbb\\xbfname,amount\\r\\n")
-    assert output.count(b"\\r\\n") == 1
+    assert output.startswith(b"\xef\xbb\xbfname,amount\r\n")
+    assert output.count(b"\r\n") == 1
 
 
 def test_disk_backed_sorted_export_declines_object_sort_columns(tmp_path):
