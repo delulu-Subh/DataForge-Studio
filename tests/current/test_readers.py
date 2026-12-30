@@ -1224,4 +1224,5 @@ def test_ipc_filtered_page_applies_transform_per_batch_and_counts_matches(
     ]
     assert observed["batches"] == 3
     assert observed["conversions"] == 3
-    assert observed["batch_size"] == 2_000
+    # The scanner batch is capped to the configured row limit plus one.
+    assert observed["batch_size"] == 11
