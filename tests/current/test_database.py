@@ -261,7 +261,7 @@ def test_saved_analysis_run_quota_is_checked_before_job_insert(tmp_path):
         )
 
     repo = Repository(database)
-    with pytest.raises(WorkspaceQuotaExceeded, match="saved analysis reports"):
+    with pytest.raises(WorkspaceQuotaExceeded, match="saved or queued analysis reports"):
         repo.create_job(
             {
                 "id": "job1", "dataset_id": "d1", "status": "queued",
