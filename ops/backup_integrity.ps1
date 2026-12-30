@@ -95,10 +95,11 @@ function Assert-DataForgeBackupArchive {
         [Parameter(Mandatory = $true)]
         [string]$ArchivePath,
         [long]$MaximumExpandedBytes = 21474836480,
+        [double]$MaximumCompressionRatio = 1000.0,
         [int]$MaximumEntries = 100000
     )
 
-    if ($MaximumExpandedBytes -lt 1 -or $MaximumEntries -lt 1) {
+    if ($MaximumExpandedBytes -lt 1 -or $MaximumEntries -lt 1 -or $MaximumCompressionRatio -le 0) {
         throw "Backup archive safety limits must be positive."
     }
 
@@ -119,31 +120,38 @@ function Assert-DataForgeBackupArchive {
             }
 
             $entry = $record.Entry
-            $expandedBytes += [long]$entry.Length
-            if ($expandedBytes -gt $MaximumExpandedBytes) {
+            if ([long]$entry.Length -gt $MaximumExpandedBytes) {
                 throw "Backup archive expands beyond the $MaximumExpandedBytes-byte safety limit."
-            }
-            if ([long]$entry.Length -gt 0) {
-                $ratio = [double]$entry.Length / [Math]::Max(1.0, [double]$entry.CompressedLength)
-                if ($ratio -gt 1000.0) {
-                    throw "Backup archive contains a member with an unsafe compression ratio: $($record.Path)"
-                }
             }
             if ($record.Path -ieq "backup-manifest.json" -and [long]$entry.Length -gt 1048576) {
                 throw "Backup manifest exceeds the 1 MiB safety limit."
             }
 
-            # Read every member to EOF before a backup is published or restored.
-            # This detects truncated/invalid compressed streams before extraction.
+            # Count actual decompressed bytes rather than trusting only ZIP
+            # central-directory Length and CompressedLength metadata.
+            $memberBytes = [long]0
             $entryStream = $entry.Open()
             try {
                 $buffer = New-Object byte[] 65536
-                while ($entryStream.Read($buffer, 0, $buffer.Length) -gt 0) {
-                    # Discard contents. SHA-256 covers the exact archive bytes separately.
+                while (($bytesRead = $entryStream.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                    $memberBytes += [long]$bytesRead
+                    $expandedBytes += [long]$bytesRead
+                    if ($expandedBytes -gt $MaximumExpandedBytes) {
+                        throw "Backup archive expands beyond the $MaximumExpandedBytes-byte safety limit."
+                    }
+                    if ($memberBytes -gt 0) {
+                        $ratio = [double]$memberBytes / [Math]::Max(1.0, [double]$entry.CompressedLength)
+                        if ($ratio -gt $MaximumCompressionRatio) {
+                            throw "Backup archive contains a member with an unsafe compression ratio: $($record.Path)"
+                        }
+                    }
                 }
             }
             finally {
                 $entryStream.Dispose()
+            }
+            if ($memberBytes -ne [long]$entry.Length) {
+                throw "Backup archive member length does not match its central-directory record: $($record.Path)"
             }
 
             if ($record.Path -ieq "backup-manifest.json") {
