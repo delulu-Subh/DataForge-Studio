@@ -81,7 +81,7 @@ try {
             throw "SQLite files were found but no Python interpreter is available for PRAGMA quick_check."
         }
 
-        $integrityScript = Join-Path $ProjectRoot "scripts\check_sqlite_integrity.py"
+        $integrityScript = Join-Path $PSScriptRoot "..\scripts\check_sqlite_integrity.py"
         if (-not (Test-Path -LiteralPath $integrityScript -PathType Leaf)) {
             throw "SQLite integrity checker is missing: $integrityScript"
         }
