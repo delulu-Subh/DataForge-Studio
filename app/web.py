@@ -11,7 +11,7 @@ from .repositories import ActiveJobLimitReached, Repository, WorkspaceQuotaExcee
 from .jobs import JobDispatchError
 from .database import connect
 from .security import _csp_nonce
-from .data.readers import read_dataset, DatasetReadError
+from .data.readers import read_dataset, read_csv_page, DatasetReadError
 from .data.profiling import build_profile
 from .analysis.validators import default_config, AnalysisValidationError
 from .utils import safe_filename, sha256_file
