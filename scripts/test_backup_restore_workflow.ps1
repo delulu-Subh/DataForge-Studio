@@ -83,7 +83,7 @@ try {
     if ($restoredCsv -notmatch "1,original" -or $restoredReport -notmatch "original report") {
         throw "The restore command did not restore the original instance and report contents."
     }
-    $verifyDatabase = 'import sqlite3,sys; c=sqlite3.connect("file:"+sys.argv[1].replace(chr(92),"/")+"?mode=ro", uri=True); value=c.execute("SELECT value FROM marker").fetchone()[0]; c.close(); print(value); sys.exit(0 if value=="original" else 1)'
+    $verifyDatabase = 'import sqlite3,sys; from pathlib import Path; c=sqlite3.connect(Path(sys.argv[1]).resolve().as_uri()+"?mode=ro", uri=True); value=c.execute("SELECT value FROM marker").fetchone()[0]; c.close(); print(value); sys.exit(0 if value=="original" else 1)'
     & $pythonPath -c $verifyDatabase $databasePath
     if ($LASTEXITCODE -ne 0) { throw "Restore did not return the original SQLite database content." }
 
